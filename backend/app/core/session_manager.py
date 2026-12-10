@@ -1,0 +1,210 @@
+"""Profiling session coordinator managing periodic sampling into SQLite."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+from datetime import datetime, timezone
+
+from app.core.exceptions import ProcessAccessDeniedError, ProcessNotFoundError
+from app.models.schemas import (
+    SessionCreateRequest,
+    SessionResponse,
+    SnapshotCreateRequest,
+    SnapshotResponse,
+)
+from app.profiler.async_profiler import AsyncProfiler
+from app.profiler.external_pid import ExternalPidProfiler
+from app.profiler.resource_monitor import ResourceMonitor
+from app.profiler.thread_profiler import ThreadProfiler
+from app.storage.repository import ProfilerRepository
+
+logger = logging.getLogger(__name__)
+
+
+class SessionManager:
+    """Coordinates active profiling sessions and bounded background sampling loops."""
+
+    def __init__(
+        self,
+        *,
+        repository: ProfilerRepository,
+        resource_monitor: ResourceMonitor,
+        async_profiler: AsyncProfiler,
+        thread_profiler: ThreadProfiler,
+        external_pid_profiler: ExternalPidProfiler,
+    ) -> None:
+        self._repo = repository
+        self._resource_monitor = resource_monitor
+        self._async_profiler = async_profiler
+        self._thread_profiler = thread_profiler
+        self._external_pid_profiler = external_pid_profiler
+        self._active_tasks: dict[str, asyncio.Task[None]] = {}
+        self._current_pid = os.getpid()
+
+    async def start_session(self, request: SessionCreateRequest) -> SessionResponse:
+        """Validate target PID, create session in SQLite, and launch sampling loop."""
+        target_pid = request.target_pid if request.target_pid is not None else self._current_pid
+        # Validate target PID & permissions before starting session.
+        self._external_pid_profiler.validate_pid(target_pid)
+
+        session = await asyncio.to_thread(
+            self._repo.create_session,
+            name=request.name,
+            target_pid=target_pid,
+            sample_interval_ms=request.sample_interval_ms,
+            notes=request.notes,
+        )
+
+        # Capture an initial metric sample immediately so new sessions have immediate telemetry.
+        await self._collect_and_persist_once(session.id, target_pid)
+
+        task = asyncio.create_task(
+            self._session_loop(session.id, target_pid, request.sample_interval_ms),
+            name=f"tachyon-session-{session.id[:8]}",
+        )
+        self._active_tasks[session.id] = task
+        return await asyncio.to_thread(self._repo.get_session, session.id)
+
+    async def stop_session(
+        self,
+        session_id: str,
+        *,
+        append_note: str | None = None,
+    ) -> SessionResponse:
+        """Cancel background sampling for a session and mark it stopped in SQLite."""
+        task = self._active_tasks.pop(session_id, None)
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+        return await asyncio.to_thread(
+            self._repo.stop_session,
+            session_id,
+            append_note=append_note,
+        )
+
+    async def stop_all(self) -> None:
+        """Gracefully stop all running session loops during application shutdown."""
+        for session_id in list(self._active_tasks.keys()):
+            try:
+                await self.stop_session(session_id, append_note="Stopped on server shutdown.")
+            except Exception:
+                logger.exception("Failed to stop session %s on shutdown.", session_id)
+
+    async def capture_snapshot(self, request: SnapshotCreateRequest) -> SnapshotResponse:
+        """Capture an on-demand diagnostic snapshot and persist it in SQLite."""
+        target_pid = self._current_pid
+        if request.session_id is not None:
+            session = await asyncio.to_thread(self._repo.get_session, request.session_id)
+            target_pid = session.target_pid
+
+        payload: dict[str, object] = {}
+        if request.include_resources:
+            res = self._resource_monitor.collect(pid=target_pid)
+            payload["resources"] = res.model_dump(mode="json")
+
+        if target_pid == self._current_pid:
+            if request.include_async_tasks:
+                async_snap = self._async_profiler.collect_snapshot(
+                    include_completed=True, task_limit=50
+                )
+                payload["async"] = async_snap.model_dump(mode="json")
+            if request.include_thread_dumps:
+                thread_snap = self._thread_profiler.collect_snapshot(
+                    include_dumps=True, max_frames=32
+                )
+                payload["threads"] = thread_snap.model_dump(mode="json")
+        else:
+            proc_meta = self._external_pid_profiler.get_process_metadata(target_pid)
+            payload["process_metadata"] = proc_meta.model_dump(mode="json")
+
+        metadata = {
+            "is_current_process": target_pid == self._current_pid,
+            "captured_sections": list(payload.keys()),
+        }
+        return await asyncio.to_thread(
+            self._repo.create_snapshot,
+            session_id=request.session_id,
+            label=request.label,
+            snapshot_type="manual",
+            pid=target_pid,
+            metadata=metadata,
+            payload=payload,
+        )
+
+    async def _session_loop(
+        self,
+        session_id: str,
+        target_pid: int,
+        sample_interval_ms: int,
+    ) -> None:
+        interval_sec = sample_interval_ms / 1000.0
+        try:
+            while True:
+                await asyncio.sleep(interval_sec)
+                still_ok = await self._collect_and_persist_once(session_id, target_pid)
+                if not still_ok:
+                    break
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Unexpected error in session loop for %s.", session_id)
+        finally:
+            self._active_tasks.pop(session_id, None)
+
+    async def _collect_and_persist_once(self, session_id: str, target_pid: int) -> bool:
+        try:
+            res_snap = self._resource_monitor.collect(pid=target_pid)
+        except (ProcessNotFoundError, ProcessAccessDeniedError) as exc:
+            logger.warning(
+                "Target PID %s became unavailable during session %s: %s",
+                target_pid,
+                session_id,
+                exc.message,
+            )
+            await asyncio.to_thread(
+                self._repo.stop_session,
+                session_id,
+                append_note=f"Auto-stopped: {exc.message}",
+            )
+            return False
+
+        await asyncio.to_thread(
+            self._repo.record_metric,
+            session_id=session_id,
+            metric_type="resource",
+            recorded_at=res_snap.captured_at,
+            cpu_percent=res_snap.process.cpu_percent,
+            memory_rss_bytes=res_snap.process.memory_rss_bytes,
+            active_threads=res_snap.process.num_threads,
+            payload=res_snap.model_dump(mode="json"),
+        )
+
+        if target_pid == self._current_pid:
+            async_snap = self._async_profiler.collect_snapshot(
+                include_completed=False, task_limit=30
+            )
+            await asyncio.to_thread(
+                self._repo.record_metric,
+                session_id=session_id,
+                metric_type="async",
+                recorded_at=async_snap.captured_at,
+                event_loop_lag_ms=async_snap.current_lag_ms,
+                active_async_tasks=async_snap.active_task_count,
+                payload=async_snap.model_dump(mode="json"),
+            )
+
+            thread_snap = self._thread_profiler.collect_snapshot(include_dumps=False)
+            await asyncio.to_thread(
+                self._repo.record_metric,
+                session_id=session_id,
+                metric_type="thread",
+                recorded_at=thread_snap.captured_at,
+                active_threads=thread_snap.active_thread_count,
+                payload=thread_snap.model_dump(mode="json"),
+            )
+
+        return True

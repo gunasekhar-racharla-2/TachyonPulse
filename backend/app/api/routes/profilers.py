@@ -1,0 +1,121 @@
+"""Async, thread, system resource, and cProfile endpoints."""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel, Field
+
+from app.api.dependencies import get_container
+from app.core.container import AppContainer
+from app.models.schemas import (
+    AsyncMetricsSnapshot,
+    CProfileRunRequest,
+    CProfileRunResponse,
+    ResourceMetricsSnapshot,
+    ThreadMetricsSnapshot,
+    WorkloadSimulationRequest,
+    WorkloadSimulationResponse,
+)
+
+router = APIRouter(prefix="/profiler", tags=["profilers"])
+
+
+class AsyncConfigUpdate(BaseModel):
+    lag_threshold_ms: float | None = Field(default=None, ge=1.0, le=10000.0)
+    probe_interval_ms: int | None = Field(default=None, ge=20, le=5000)
+
+
+@router.get("/async", response_model=AsyncMetricsSnapshot, summary="Get live asyncio profiler metrics")
+async def get_async_metrics(
+    include_completed: bool = Query(default=True),
+    task_limit: int = Query(default=100, ge=1, le=500),
+    container: AppContainer = Depends(get_container),
+) -> AsyncMetricsSnapshot:
+    return container.async_profiler.collect_snapshot(
+        include_completed=include_completed,
+        task_limit=task_limit,
+    )
+
+
+@router.post(
+    "/async/config",
+    response_model=AsyncMetricsSnapshot,
+    summary="Update async profiler lag threshold or probe interval",
+)
+async def update_async_config(
+    config: AsyncConfigUpdate,
+    container: AppContainer = Depends(get_container),
+) -> AsyncMetricsSnapshot:
+    if config.lag_threshold_ms is not None:
+        container.async_profiler.lag_threshold_ms = config.lag_threshold_ms
+    if config.probe_interval_ms is not None:
+        container.async_profiler.probe_interval_ms = config.probe_interval_ms
+    return container.async_profiler.collect_snapshot()
+
+
+@router.post(
+    "/async/simulate",
+    response_model=WorkloadSimulationResponse,
+    summary="Run controlled asyncio workload simulation (blocking & non-blocking tasks)",
+)
+async def simulate_async_workload(
+    request: WorkloadSimulationRequest | None = None,
+    container: AppContainer = Depends(get_container),
+) -> WorkloadSimulationResponse:
+    params = request or WorkloadSimulationRequest()
+    return await container.workload_simulator.run(params)
+
+
+@router.get("/threads", response_model=ThreadMetricsSnapshot, summary="Get active thread metrics and dumps")
+async def get_thread_metrics(
+    include_dumps: bool = Query(default=True),
+    max_frames: int = Query(default=32, ge=1, le=128),
+    container: AppContainer = Depends(get_container),
+) -> ThreadMetricsSnapshot:
+    return await asyncio.to_thread(
+        container.thread_profiler.collect_snapshot,
+        include_dumps=include_dumps,
+        max_frames=max_frames,
+    )
+
+
+@router.get(
+    "/resources",
+    response_model=ResourceMetricsSnapshot,
+    summary="Get CPU, memory, thread, and uptime metrics via psutil",
+)
+async def get_resource_metrics(
+    pid: int | None = Query(default=None),
+    container: AppContainer = Depends(get_container),
+) -> ResourceMetricsSnapshot:
+    return await asyncio.to_thread(container.resource_monitor.collect, pid)
+
+
+@router.post(
+    "/cprofile",
+    response_model=CProfileRunResponse,
+    summary="Run a bounded on-demand cProfile CPU capture",
+)
+async def run_cprofile_capture(
+    request: CProfileRunRequest | None = None,
+    container: AppContainer = Depends(get_container),
+) -> CProfileRunResponse:
+    params = request or CProfileRunRequest()
+    result = await container.cprofile_runner.capture(
+        duration_sec=params.duration_sec,
+        top_n=params.top_n,
+    )
+    if params.session_id is not None:
+        snapshot = await asyncio.to_thread(
+            container.repository.create_snapshot,
+            session_id=params.session_id,
+            label=f"cprofile-{params.duration_sec}s",
+            snapshot_type="cprofile",
+            pid=container.resource_monitor._current_process.pid,
+            metadata={"duration_sec": result.duration_sec, "total_calls": result.total_calls},
+            payload=result.model_dump(mode="json"),
+        )
+        result.snapshot_id = snapshot.id
+    return result
