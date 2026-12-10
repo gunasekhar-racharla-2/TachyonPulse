@@ -35,6 +35,8 @@ class Settings(BaseSettings):
         default_factory=lambda: [
             "http://localhost:5173",
             "http://127.0.0.1:5173",
+            "http://localhost:4173",
+            "http://127.0.0.1:4173",
         ]
     )
 
@@ -42,12 +44,39 @@ class Settings(BaseSettings):
     db_busy_timeout_ms: int = Field(default=5000, ge=100, le=60000)
 
     default_sample_interval_ms: int = Field(default=500, ge=50, le=10000)
+    async_probe_interval_ms: int = Field(default=200, ge=20, le=5000)
     min_sample_interval_ms: int = Field(default=50, ge=10, le=5000)
     max_sample_interval_ms: int = Field(default=10000, ge=100, le=60000)
     event_loop_lag_threshold_ms: float = Field(default=50.0, ge=1.0, le=10000.0)
     max_in_memory_samples: int = Field(default=500, ge=10, le=10000)
     max_captured_stack_frames: int = Field(default=32, ge=1, le=256)
     cprofile_max_duration_sec: float = Field(default=10.0, ge=0.1, le=60.0)
+
+    ws_default_interval_ms: int = Field(default=2000, ge=500, le=10000)
+    ws_min_interval_ms: int = Field(default=500, ge=100, le=5000)
+    ws_max_interval_ms: int = Field(default=10000, ge=1000, le=60000)
+    ws_max_connections: int = Field(default=50, ge=1, le=500)
+
+    regression_exec_time_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
+    regression_exec_time_pct_critical: float = Field(default=40.0, ge=1.0, le=1000.0)
+    regression_min_time_delta_ms: float = Field(default=1.0, ge=0.0, le=10000.0)
+    regression_call_count_pct_warning: float = Field(default=25.0, ge=1.0, le=1000.0)
+    regression_call_count_pct_critical: float = Field(default=75.0, ge=1.0, le=1000.0)
+    regression_cpu_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
+    regression_cpu_pct_critical: float = Field(default=35.0, ge=1.0, le=1000.0)
+    regression_memory_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
+    regression_memory_pct_critical: float = Field(default=35.0, ge=1.0, le=1000.0)
+    regression_lag_ms_warning: float = Field(default=15.0, ge=0.5, le=10000.0)
+    regression_lag_ms_critical: float = Field(default=40.0, ge=1.0, le=10000.0)
+
+    watchdog_enabled: bool = True
+    watchdog_default_check_interval_ms: int = Field(default=2000, ge=100, le=60000)
+    watchdog_default_timeout_ms: int = Field(default=1000, ge=25, le=30000)
+    watchdog_default_cooldown_sec: float = Field(default=30.0, ge=0.5, le=3600.0)
+    watchdog_default_failure_threshold: int = Field(default=1, ge=1, le=20)
+    watchdog_max_targets: int = Field(default=20, ge=1, le=200)
+    watchdog_max_incidents: int = Field(default=500, ge=10, le=5000)
+    watchdog_max_diagnostic_snapshots: int = Field(default=200, ge=10, le=2000)
 
     @field_validator("db_path")
     @classmethod

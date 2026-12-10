@@ -21,6 +21,7 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     container = build_container(settings)
     container.database.initialize()
     container.async_profiler.start()
+    container.watchdog.start()
     app.state.container = container
 
     logger.info(
@@ -36,6 +37,8 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         logger.info("Shutting down TachyonPulse backend.")
+        await container.ws_manager.shutdown()
+        await container.watchdog.stop()
         await container.session_manager.stop_all()
         await container.async_profiler.stop()
         container.database.close()

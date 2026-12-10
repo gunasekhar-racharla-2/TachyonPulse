@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TachyonPulse Diagnostic Snapshot — hang-orders-loop-watchdog</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; padding: 32px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #020617; color: #e2e8f0; line-height: 1.5;
+    }
+    .container { max-width: 1150px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 24px; color: #f8fafc; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #f1f5f9; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 20px; }
+    .warn-box { border-color: rgba(245, 158, 11, 0.4); background: rgba(120, 53, 15, 0.2); }
+    .kpi-label { font-size: 12px; color: #94a3b8; }
+    .kpi-val { font-size: 19px; font-weight: 700; margin-top: 4px; font-family: ui-monospace, monospace; }
+    .thread-box { border: 1px solid #1e293b; border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #020617; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 8px 10px; border-bottom: 1px solid #1e293b; text-align: left; }
+    th { color: #94a3b8; font-size: 12px; text-transform: uppercase; }
+    .num { text-align: right; font-family: ui-monospace, monospace; }
+    .sub { font-size: 12px; color: #94a3b8; }
+    .empty { text-align: center; color: #64748b; padding: 16px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-family: ui-monospace, monospace; }
+    .badge-red { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+    .badge-slate { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+    code { font-family: ui-monospace, monospace; color: #67e8f9; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>TachyonPulse Diagnostic Snapshot Report</h1>
+    <div class="meta">
+      Snapshot: <strong>hang-orders-loop-watchdog</strong> · ID: <code>0909dd1344374dcc9f5c5b86a564181b</code> ·
+      PID: <code>8628</code> · Type: <code>diagnostic_hang</code> ·
+      Captured: 2026-12-10T11:48:30.404511+00:00
+    </div>
+
+    <section class="card">
+      <h2>Detection Summary</h2>
+      <p><strong>Failure Kind:</strong> <code>event_loop_hang</code></p>
+      <p><strong>Reason:</strong> Event-loop scheduling lag (258.4 ms) exceeded timeout threshold (40 ms).</p>
+    </section>
+
+    <div class="grid">
+      <div class="card">
+        <div class="kpi-label">Process CPU</div>
+        <div class="kpi-val">0.00%</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Host CPU</div>
+        <div class="kpi-val">31.60%</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Process RSS</div>
+        <div class="kpi-val">76.16 MB</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Threads</div>
+        <div class="kpi-val">12</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Event-Loop Lag</div>
+        <div class="kpi-val">5.33 ms</div>
+      </div>
+    </div>
+
+    
+
+    <section class="card">
+      <h2>Asyncio Coroutine States</h2>
+      <table>
+        <thead>
+          <tr><th>Task</th><th>Coroutine</th><th>State</th><th class="num">Duration</th><th>Exception</th></tr>
+        </thead>
+        <tbody>
+        <tr>
+          <td><code>Task-47</code></td>
+          <td><code>WebSocketsSansIOProtocol.run_asgi</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">10920.62 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tachyon-ws-sender</code></td>
+          <td><code>LiveStreamManager._sender_loop</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">10920.62 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-1</code></td>
+          <td><code>Server.serve</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">14310.41 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-178</code></td>
+          <td><code>RequestResponseCycle.run_asgi</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">657.26 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-177</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">93.63 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-176</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">93.63 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-168</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">828.01 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tachyon-ws-receiver</code></td>
+          <td><code>LiveStreamManager._receiver_loop</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">10920.62 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-169</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">828.01 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-2</code></td>
+          <td><code>LifespanOn.main</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">14310.41 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-179</code></td>
+          <td><code>IocpProactor.accept.&lt;locals&gt;.accept_coro</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">657.26 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tachyon-async-lag-probe</code></td>
+          <td><code>AsyncProfiler._probe_loop</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">14310.41 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tachyon-session-a3cf65ab</code></td>
+          <td><code>SessionManager._session_loop</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">5088.87 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tachyon-watchdog-monitor</code></td>
+          <td><code>HungProcessMonitor._monitor_loop</code></td>
+          <td><span class="badge badge-slate">pending</span></td>
+          <td class="num">14310.41 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-175</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">8325.69 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-174</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">214.22 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tp-sim-nonblocking-1</code></td>
+          <td><code>AsyncWorkloadSimulator._non_blocking_worker</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">349.36 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-172</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">505.74 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-171</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">288.40 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>tp-sim-blocking-1</code></td>
+          <td><code>AsyncWorkloadSimulator._blocking_worker</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">349.36 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-166</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">491.30 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-167</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">498.86 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-164</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">491.27 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-152</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">3065.78 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-153</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">1869.65 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-162</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">19.15 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-163</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">2108.72 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-160</code></td>
+          <td><code>IocpProactor.accept.&lt;locals&gt;.accept_coro</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">224.84 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-148</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">1339.76 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-156</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">246.58 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-157</code></td>
+          <td><code>AsyncWorkloadSimulator._non_blocking_worker</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">3322.29 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-154</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">237.60 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-155</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">492.88 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-149</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">done</span></td>
+          <td class="num">9224.47 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-150</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">232.12 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-141</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">1978.99 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-140</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">1018.31 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-146</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">217.19 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-145</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">485.23 ms</td>
+          <td>—</td>
+        </tr>
+        
+        <tr>
+          <td><code>Task-142</code></td>
+          <td><code>Event.wait</code></td>
+          <td><span class="badge badge-slate">cancelled</span></td>
+          <td class="num">3613.49 ms</td>
+          <td>—</td>
+        </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Thread Stack Dumps</h2>
+      
+            <div class="thread-box">
+              <div><strong>MainThread</strong>
+              <code>ident=3524</code>
+              <span class="badge badge-slate">non-daemon</span></div>
+              <ol><li><code>_run_module_as_main()</code> — &lt;frozen runpy&gt;:198</li><li><code>_run_code()</code> — &lt;frozen runpy&gt;:88</li><li><code>&lt;module&gt;()</code> — __main__.py:4 <span class="sub">uvicorn.main()</span></li><li><code>__call__()</code> — core.py:1653 <span class="sub">return self.main(*args, **kwargs)</span></li><li><code>main()</code> — core.py:1560 <span class="sub">rv = self.invoke(ctx)</span></li><li><code>invoke()</code> — core.py:1414 <span class="sub">return ctx.invoke(self.callback, **ctx.params)</span></li><li><code>invoke()</code> — core.py:911 <span class="sub">return callback(*args, **kwargs)</span></li><li><code>main()</code> — main.py:468 <span class="sub">run(</span></li><li><code>run()</code> — main.py:655 <span class="sub">server.run()</span></li><li><code>run()</code> — server.py:86 <span class="sub">return asyncio_run(self.serve(sockets=sockets), loop_factory=self.config.get_loop_factory())</span></li><li><code>run()</code> — runners.py:204 <span class="sub">return runner.run(main)</span></li><li><code>run()</code> — runners.py:127 <span class="sub">return self._loop.run_until_complete(task)</span></li><li><code>run_until_complete()</code> — base_events.py:706 <span class="sub">self.run_forever()</span></li><li><code>run_forever()</code> — base_events.py:677 <span class="sub">self._run_once()</span></li><li><code>_run_once()</code> — base_events.py:2008 <span class="sub">event_list = self._selector.select(timeout)</span></li><li><code>select()</code> — windows_events.py:446 <span class="sub">self._poll(timeout)</span></li><li><code>_poll()</code> — windows_events.py:775 <span class="sub">status = _overlapped.GetQueuedCompletionStatus(self._iocp, ms)</span></li></ol>
+            </div>
+            
+            <div class="thread-box">
+              <div><strong>AnyIO worker thread</strong>
+              <code>ident=25044</code>
+              <span class="badge badge-slate">non-daemon</span></div>
+              <ol><li><code>_bootstrap()</code> — threading.py:1044 <span class="sub">self._bootstrap_inner()</span></li><li><code>_bootstrap_inner()</code> — threading.py:1082 <span class="sub">self._context.run(self.run)</span></li><li><code>run()</code> — _asyncio.py:1113 <span class="sub">item = self.queue.get()</span></li><li><code>get()</code> — queue.py:199 <span class="sub">self.not_empty.wait()</span></li><li><code>wait()</code> — threading.py:369 <span class="sub">waiter.acquire()</span></li></ol>
+            </div>
+            
+            <div class="thread-box">
+              <div><strong>asyncio_0</strong>
+              <code>ident=25172</code>
+              <span class="badge badge-slate">non-daemon</span></div>
+              <ol><li><code>_bootstrap()</code> — threading.py:1044 <span class="sub">self._bootstrap_inner()</span></li><li><code>_bootstrap_inner()</code> — threading.py:1082 <span class="sub">self._context.run(self.run)</span></li><li><code>run()</code> — threading.py:1024 <span class="sub">self._target(*self._args, **self._kwargs)</span></li><li><code>_worker()</code> — thread.py:116 <span class="sub">work_item = work_queue.get(block=True)</span></li></ol>
+            </div>
+            
+            <div class="thread-box">
+              <div><strong>asyncio_1</strong>
+              <code>ident=20584</code>
+              <span class="badge badge-slate">non-daemon</span></div>
+              <ol><li><code>_bootstrap()</code> — threading.py:1044 <span class="sub">self._bootstrap_inner()</span></li><li><code>_bootstrap_inner()</code> — threading.py:1082 <span class="sub">self._context.run(self.run)</span></li><li><code>run()</code> — threading.py:1024 <span class="sub">self._target(*self._args, **self._kwargs)</span></li><li><code>_worker()</code> — thread.py:116 <span class="sub">work_item = work_queue.get(block=True)</span></li></ol>
+            </div>
+            
+            <div class="thread-box">
+              <div><strong>asyncio_2</strong>
+              <code>ident=20600</code>
+              <span class="badge badge-slate">non-daemon</span></div>
+              <ol><li><code>_bootstrap()</code> — threading.py:1044 <span class="sub">self._bootstrap_inner()</span></li><li><code>_bootstrap_inner()</code> — threading.py:1082 <span class="sub">self._context.run(self.run)</span></li><li><code>run()</code> — threading.py:1024 <span class="sub">self._target(*self._args, **self._kwargs)</span></li><li><code>_worker()</code> — thread.py:119 <span class="sub">work_item.run(ctx)</span></li><li><code>run()</code> — thread.py:86 <span class="sub">result = ctx.run(self.task)</span></li><li><code>run()</code> — thread.py:73 <span class="sub">return fn(*args, **kwargs)</span></li><li><code>collect_snapshot()</code> — thread_profiler.py:94 <span class="sub">extracted = traceback.extract_stack(frame, limit=max_frames)</span></li></ol>
+            </div>
+            
+    </section>
+  </div>
+</body>
+</html>

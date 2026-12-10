@@ -9,7 +9,16 @@ from datetime import datetime, timezone
 from typing import Any, Literal
 
 from app.core.exceptions import ResourceNotFoundError
-from app.models.schemas import MetricRecord, SessionResponse, SnapshotResponse
+from app.models.schemas import (
+    ComparisonResultResponse,
+    ComparisonSummaryResponse,
+    IncidentFailureKind,
+    IncidentResponse,
+    IncidentStatus,
+    MetricRecord,
+    SessionResponse,
+    SnapshotResponse,
+)
 from app.storage.database import SQLiteDatabase
 
 
@@ -186,6 +195,55 @@ class ProfilerRepository:
             payload=payload,
         )
 
+    def record_metrics_batch(
+        self,
+        *,
+        session_id: str,
+        items: list[dict[str, Any]],
+    ) -> int:
+        """Persist multiple telemetry metric records for a session in one SQLite transaction."""
+        if not items:
+            return 0
+
+        rows_to_insert = [
+            (
+                session_id,
+                item["recorded_at"].isoformat(),
+                item["metric_type"],
+                item.get("cpu_percent"),
+                item.get("memory_rss_bytes"),
+                item.get("event_loop_lag_ms"),
+                item.get("active_async_tasks"),
+                item.get("active_threads"),
+                json.dumps(item["payload"], default=str),
+            )
+            for item in items
+        ]
+
+        def _op(conn: sqlite3.Connection) -> int:
+            exists = conn.execute(
+                "SELECT 1 FROM profiling_sessions WHERE id = ?",
+                (session_id,),
+            ).fetchone()
+            if exists is None:
+                raise ResourceNotFoundError(
+                    f"Profiling session '{session_id}' was not found.",
+                    details={"session_id": session_id},
+                )
+            conn.executemany(
+                """
+                INSERT INTO telemetry_metrics (
+                    session_id, recorded_at, metric_type, cpu_percent, memory_rss_bytes,
+                    event_loop_lag_ms, active_async_tasks, active_threads, payload_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows_to_insert,
+            )
+            return len(rows_to_insert)
+
+        return self._db.run_in_tx(_op)
+
     def list_metrics(
         self,
         session_id: str,
@@ -303,32 +361,56 @@ class ProfilerRepository:
         self,
         *,
         session_id: str | None = None,
+        snapshot_type: str | None = None,
         limit: int = 50,
     ) -> list[SnapshotResponse]:
         bounded_limit = max(1, min(limit, 200))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            clauses: list[str] = []
+            params: list[Any] = []
             if session_id is not None:
-                return conn.execute(
-                    """
-                    SELECT * FROM snapshots
-                    WHERE session_id = ?
-                    ORDER BY created_at DESC
-                    LIMIT ?
-                    """,
-                    (session_id, bounded_limit),
-                ).fetchall()
+                clauses.append("session_id = ?")
+                params.append(session_id)
+            if snapshot_type is not None:
+                clauses.append("snapshot_type = ?")
+                params.append(snapshot_type)
+            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            params.append(bounded_limit)
             return conn.execute(
-                """
+                f"""
                 SELECT * FROM snapshots
+                {where_sql}
                 ORDER BY created_at DESC
                 LIMIT ?
                 """,
-                (bounded_limit,),
+                tuple(params),
             ).fetchall()
 
         rows = self._db.run_in_tx(_op)
         return [self._row_to_snapshot(r) for r in rows]
+
+    def prune_diagnostic_snapshots(self, *, max_keep: int = 200) -> int:
+        """Delete oldest diagnostic_hang snapshots beyond max_keep to keep storage bounded."""
+        keep = max(1, max_keep)
+
+        def _op(conn: sqlite3.Connection) -> int:
+            cursor = conn.execute(
+                """
+                DELETE FROM snapshots
+                WHERE snapshot_type = 'diagnostic_hang'
+                  AND id NOT IN (
+                    SELECT id FROM snapshots
+                    WHERE snapshot_type = 'diagnostic_hang'
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                  )
+                """,
+                (keep,),
+            )
+            return int(cursor.rowcount)
+
+        return self._db.run_in_tx(_op)
 
     @staticmethod
     def _fetch_session_row(conn: sqlite3.Connection, session_id: str) -> sqlite3.Row:
@@ -375,4 +457,347 @@ class ProfilerRepository:
             pid=int(row["pid"]),
             metadata=json.loads(row["metadata_json"]),
             payload=json.loads(row["payload_json"]),
+        )
+
+    def save_comparison(self, result: ComparisonResultResponse) -> ComparisonResultResponse:
+        """Persist a computed session comparison result in SQLite."""
+        created_iso = result.created_at.isoformat()
+        result_json = result.model_dump_json()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            self._fetch_session_row(conn, result.baseline_session_id)
+            self._fetch_session_row(conn, result.comparison_session_id)
+            conn.execute(
+                """
+                INSERT INTO session_comparisons (
+                    id, name, baseline_session_id, comparison_session_id, created_at,
+                    compatibility_status, overall_status, regression_count, improvement_count,
+                    result_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    result.id,
+                    result.name,
+                    result.baseline_session_id,
+                    result.comparison_session_id,
+                    created_iso,
+                    result.compatibility_status,
+                    result.overall_status,
+                    result.regression_count,
+                    result.improvement_count,
+                    result_json,
+                ),
+            )
+
+        self._db.run_in_tx(_op)
+        return result
+
+    def get_comparison(self, comparison_id: str) -> ComparisonResultResponse:
+        """Retrieve a full persisted comparison result by ID."""
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            row = conn.execute(
+                "SELECT * FROM session_comparisons WHERE id = ?",
+                (comparison_id,),
+            ).fetchone()
+            if row is None:
+                raise ResourceNotFoundError(
+                    f"Comparison '{comparison_id}' was not found.",
+                    details={"comparison_id": comparison_id},
+                )
+            return row
+
+        row = self._db.run_in_tx(_op)
+        return ComparisonResultResponse.model_validate_json(row["result_json"])
+
+    def list_comparisons(self, *, limit: int = 50) -> list[ComparisonSummaryResponse]:
+        """List stored comparison metadata summaries newest-first."""
+        bounded_limit = max(1, min(limit, 200))
+
+        def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            return conn.execute(
+                """
+                SELECT id, name, baseline_session_id, comparison_session_id, created_at,
+                       compatibility_status, overall_status, regression_count, improvement_count
+                FROM session_comparisons
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (bounded_limit,),
+            ).fetchall()
+
+        rows = self._db.run_in_tx(_op)
+        return [
+            ComparisonSummaryResponse(
+                id=r["id"],
+                name=r["name"],
+                baseline_session_id=r["baseline_session_id"],
+                comparison_session_id=r["comparison_session_id"],
+                created_at=datetime.fromisoformat(r["created_at"]),
+                compatibility_status=r["compatibility_status"],
+                overall_status=r["overall_status"],
+                regression_count=int(r["regression_count"]),
+                improvement_count=int(r["improvement_count"]),
+            )
+            for r in rows
+        ]
+
+    # -----------------------------------------------------------------------
+    # Hung Process Incidents
+    # -----------------------------------------------------------------------
+
+    def create_incident(
+        self,
+        *,
+        target_id: str,
+        target_name: str,
+        pid: int | None,
+        health_url: str | None,
+        status: IncidentStatus,
+        severity: Literal["critical", "warning", "info"],
+        failure_kind: IncidentFailureKind,
+        detection_reason: str,
+        snapshot_id: str | None = None,
+        capabilities: dict[str, Any] | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> IncidentResponse:
+        incident_id = uuid.uuid4().hex
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        caps_obj = capabilities or {}
+        details_obj = details or {}
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """
+                INSERT INTO incidents (
+                    id, target_id, target_name, pid, health_url, status, severity,
+                    failure_kind, detection_reason, detected_at, last_seen_at, recovered_at,
+                    occurrence_count, snapshot_id, capabilities_json, details_json
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
+                """,
+                (
+                    incident_id,
+                    target_id,
+                    target_name,
+                    pid,
+                    health_url,
+                    status,
+                    severity,
+                    failure_kind,
+                    detection_reason,
+                    now_iso,
+                    now_iso,
+                    snapshot_id,
+                    json.dumps(caps_obj, default=str),
+                    json.dumps(details_obj, default=str),
+                ),
+            )
+
+        self._db.run_in_tx(_op)
+        return IncidentResponse(
+            id=incident_id,
+            target_id=target_id,
+            target_name=target_name,
+            pid=pid,
+            health_url=health_url,
+            status=status,
+            severity=severity,
+            failure_kind=failure_kind,
+            detection_reason=detection_reason,
+            detected_at=now,
+            last_seen_at=now,
+            recovered_at=None,
+            occurrence_count=1,
+            snapshot_id=snapshot_id,
+            capabilities=caps_obj,
+            details=details_obj,
+        )
+
+    def record_incident_occurrence(
+        self,
+        incident_id: str,
+        *,
+        detection_reason: str | None = None,
+        status: IncidentStatus | None = None,
+        snapshot_id: str | None = None,
+    ) -> IncidentResponse:
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            row = conn.execute(
+                "SELECT * FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                raise ResourceNotFoundError(
+                    f"Incident '{incident_id}' was not found.",
+                    details={"incident_id": incident_id},
+                )
+            next_reason = detection_reason or row["detection_reason"]
+            next_status = status or row["status"]
+            next_snap = snapshot_id or row["snapshot_id"]
+            conn.execute(
+                """
+                UPDATE incidents
+                SET occurrence_count = occurrence_count + 1,
+                    last_seen_at = ?,
+                    detection_reason = ?,
+                    status = ?,
+                    snapshot_id = ?
+                WHERE id = ?
+                """,
+                (now_iso, next_reason, next_status, next_snap, incident_id),
+            )
+            return conn.execute(
+                "SELECT * FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+
+        updated = self._db.run_in_tx(_op)
+        return self._row_to_incident(updated)
+
+    def update_incident_status(
+        self,
+        incident_id: str,
+        *,
+        status: IncidentStatus,
+        note: str | None = None,
+    ) -> IncidentResponse:
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            row = conn.execute(
+                "SELECT * FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                raise ResourceNotFoundError(
+                    f"Incident '{incident_id}' was not found.",
+                    details={"incident_id": incident_id},
+                )
+            recovered_iso = row["recovered_at"]
+            if status == "recovered" and recovered_iso is None:
+                recovered_iso = now_iso
+            elif status != "recovered":
+                recovered_iso = None
+
+            details = json.loads(row["details_json"])
+            if note:
+                notes_list = details.get("notes", [])
+                notes_list.append({"timestamp": now_iso, "note": note})
+                details["notes"] = notes_list[-20:]
+
+            conn.execute(
+                """
+                UPDATE incidents
+                SET status = ?, recovered_at = ?, last_seen_at = ?, details_json = ?
+                WHERE id = ?
+                """,
+                (status, recovered_iso, now_iso, json.dumps(details, default=str), incident_id),
+            )
+            return conn.execute(
+                "SELECT * FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+
+        updated = self._db.run_in_tx(_op)
+        return self._row_to_incident(updated)
+
+    def get_incident(self, incident_id: str) -> IncidentResponse:
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            row = conn.execute(
+                "SELECT * FROM incidents WHERE id = ?",
+                (incident_id,),
+            ).fetchone()
+            if row is None:
+                raise ResourceNotFoundError(
+                    f"Incident '{incident_id}' was not found.",
+                    details={"incident_id": incident_id},
+                )
+            return row
+
+        return self._row_to_incident(self._db.run_in_tx(_op))
+
+    def list_incidents(
+        self,
+        *,
+        status: IncidentStatus | None = None,
+        pid: int | None = None,
+        search: str | None = None,
+        limit: int = 50,
+    ) -> list[IncidentResponse]:
+        bounded_limit = max(1, min(limit, 200))
+
+        def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            clauses: list[str] = []
+            params: list[Any] = []
+            if status is not None:
+                clauses.append("status = ?")
+                params.append(status)
+            if pid is not None:
+                clauses.append("pid = ?")
+                params.append(pid)
+            if search:
+                like = f"%{search.strip()}%"
+                clauses.append(
+                    "(target_name LIKE ? OR detection_reason LIKE ? OR failure_kind LIKE ? OR CAST(pid AS TEXT) LIKE ?)"
+                )
+                params.extend([like, like, like, like])
+            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            params.append(bounded_limit)
+            return conn.execute(
+                f"""
+                SELECT * FROM incidents
+                {where_sql}
+                ORDER BY detected_at DESC
+                LIMIT ?
+                """,
+                tuple(params),
+            ).fetchall()
+
+        rows = self._db.run_in_tx(_op)
+        return [self._row_to_incident(r) for r in rows]
+
+    def prune_incidents(self, *, max_keep: int = 500) -> int:
+        keep = max(1, max_keep)
+
+        def _op(conn: sqlite3.Connection) -> int:
+            cursor = conn.execute(
+                """
+                DELETE FROM incidents
+                WHERE status = 'recovered'
+                  AND id NOT IN (
+                    SELECT id FROM incidents
+                    ORDER BY detected_at DESC
+                    LIMIT ?
+                  )
+                """,
+                (keep,),
+            )
+            return int(cursor.rowcount)
+
+        return self._db.run_in_tx(_op)
+
+    @classmethod
+    def _row_to_incident(cls, row: sqlite3.Row) -> IncidentResponse:
+        return IncidentResponse(
+            id=row["id"],
+            target_id=row["target_id"],
+            target_name=row["target_name"],
+            pid=int(row["pid"]) if row["pid"] is not None else None,
+            health_url=row["health_url"],
+            status=row["status"],
+            severity=row["severity"],
+            failure_kind=row["failure_kind"],
+            detection_reason=row["detection_reason"],
+            detected_at=datetime.fromisoformat(row["detected_at"]),
+            last_seen_at=datetime.fromisoformat(row["last_seen_at"]),
+            recovered_at=cls._parse_dt(row["recovered_at"]),
+            occurrence_count=int(row["occurrence_count"]),
+            snapshot_id=row["snapshot_id"],
+            capabilities=json.loads(row["capabilities_json"]),
+            details=json.loads(row["details_json"]),
         )

@@ -54,6 +54,47 @@ CREATE TABLE IF NOT EXISTS snapshots (
 
 CREATE INDEX IF NOT EXISTS idx_snapshots_session_time
     ON snapshots (session_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS session_comparisons (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    baseline_session_id TEXT NOT NULL,
+    comparison_session_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    compatibility_status TEXT NOT NULL,
+    overall_status TEXT NOT NULL,
+    regression_count INTEGER NOT NULL,
+    improvement_count INTEGER NOT NULL,
+    result_json TEXT NOT NULL,
+    FOREIGN KEY (baseline_session_id) REFERENCES profiling_sessions(id) ON DELETE CASCADE,
+    FOREIGN KEY (comparison_session_id) REFERENCES profiling_sessions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_comparisons_created
+    ON session_comparisons (created_at DESC);
+
+CREATE TABLE IF NOT EXISTS incidents (
+    id TEXT PRIMARY KEY,
+    target_id TEXT NOT NULL,
+    target_name TEXT NOT NULL,
+    pid INTEGER,
+    health_url TEXT,
+    status TEXT NOT NULL CHECK (status IN ('detected', 'investigating', 'recovered')),
+    severity TEXT NOT NULL CHECK (severity IN ('critical', 'warning', 'info')),
+    failure_kind TEXT NOT NULL,
+    detection_reason TEXT NOT NULL,
+    detected_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    recovered_at TEXT,
+    occurrence_count INTEGER NOT NULL DEFAULT 1,
+    snapshot_id TEXT,
+    capabilities_json TEXT NOT NULL,
+    details_json TEXT NOT NULL,
+    FOREIGN KEY (snapshot_id) REFERENCES snapshots(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_incidents_status_time
+    ON incidents (status, detected_at DESC);
 """
 
 

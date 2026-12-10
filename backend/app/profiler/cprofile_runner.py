@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 
 from app.core.exceptions import ProfilerValidationError
 from app.models.schemas import CProfileRecord, CProfileRunResponse
+from app.profiler.flamegraph import build_flamegraph_from_cprofile
 
 
 class CProfileRunner:
@@ -78,4 +79,8 @@ class CProfileRunner:
                 duration_sec=actual_duration,
                 total_calls=int(getattr(stats, "total_calls", 0)),
                 top_functions=records,
+                flamegraph=build_flamegraph_from_cprofile(
+                    records,
+                    duration_sec=actual_duration,
+                ),
             )

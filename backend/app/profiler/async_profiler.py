@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import linecache
 import logging
 import time
-import traceback
 import weakref
 from collections import OrderedDict, deque
 from dataclasses import dataclass
@@ -58,15 +58,14 @@ def _extract_top_frame(task: asyncio.Task) -> StackFrame | None:
         if not frames:
             return None
         frame = frames[0]
-        summary = traceback.extract_stack(frame, limit=1)
-        if not summary:
-            return None
-        entry = summary[-1]
+        filename = frame.f_code.co_filename
+        lineno = frame.f_lineno
+        code_line = linecache.getline(filename, lineno).strip() or None
         return StackFrame(
-            filename=entry.filename,
-            lineno=entry.lineno,
-            function=entry.name,
-            code_line=entry.line.strip() if entry.line else None,
+            filename=filename,
+            lineno=lineno,
+            function=frame.f_code.co_name,
+            code_line=code_line,
         )
     except Exception:
         return None
@@ -161,7 +160,7 @@ class AsyncProfiler:
                 self._max_lag_ms = self._current_lag_ms
 
             try:
-                self.scan_tasks()
+                self.scan_tasks(extract_frames=False)
             except Exception:
                 logger.exception("Async task scan failed inside probe loop.")
 
@@ -185,7 +184,7 @@ class AsyncProfiler:
                 (time.perf_counter() - t_overhead_start) * 1000.0, 3
             )
 
-    def scan_tasks(self) -> None:
+    def scan_tasks(self, *, extract_frames: bool = True) -> None:
         """Discover all tasks on the target loop and update lifecycle states."""
         loop = self._loop
         if loop is None or loop.is_closed():
@@ -220,7 +219,7 @@ class AsyncProfiler:
                 except Exception:
                     pass
 
-            top_frame = None if done else _extract_top_frame(task)
+            top_frame = None if (done or not extract_frames) else _extract_top_frame(task)
             existing = self._tasks.get(task_id)
             if task not in self._hooked_tasks:
                 self._hooked_tasks.add(task)
@@ -347,10 +346,11 @@ class AsyncProfiler:
         *,
         include_completed: bool = True,
         task_limit: int = 100,
+        extract_frames: bool = True,
     ) -> AsyncMetricsSnapshot:
         """Scan current tasks and return an immutable snapshot of async profiler state."""
         t0 = time.perf_counter()
-        self.scan_tasks()
+        self.scan_tasks(extract_frames=extract_frames)
 
         avg_lag = (
             round(sum(self._lag_history) / len(self._lag_history), 3)

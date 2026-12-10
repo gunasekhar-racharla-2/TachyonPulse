@@ -1,0 +1,87 @@
+{
+  "generated_at": "2026-12-10T11:42:31.034934+00:00",
+  "total": 6,
+  "passed": 6,
+  "failed": 0,
+  "blocked": 0,
+  "records": [
+    {
+      "test_id": "DIFF-01",
+      "section": "Section 5 - Differential Profiling",
+      "description": "Sessions without cProfile datasets handled honestly (partial when telemetry exists, fn_avail=False)",
+      "preconditions": "Two sessions without cProfile snapshots",
+      "input_data": "baseline=b8636ea0bff14980a58aef5f819726ae, comp=3173d7c687f84f9ab7b2348526776db8",
+      "expected_result": "compatibility_status in (partial, incompatible), function_comparison_available=False, warnings non-empty",
+      "actual_result": "compat=partial, fn_avail=False, warnings=2",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section5_6_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:42:22.917550+00:00"
+    },
+    {
+      "test_id": "DIFF-02",
+      "section": "Section 5 - Differential Profiling",
+      "description": "Real two-session differential comparison, persistence, history, diff flamegraph, and HTML XSS escaping",
+      "preconditions": "Two real sessions with cProfile & runtime metrics captured via API",
+      "input_data": "POST /api/v1/comparisons with XSS string in comparison name + GET /report",
+      "expected_result": "Compatible comparison persisted in history, DiffFlameNode present, XSS escaped cleanly",
+      "actual_result": "compat=compatible, fn_count=20, in_history=True, xss_escaped=True",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section5_comparison_report.html",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:42:22.949177+00:00"
+    },
+    {
+      "test_id": "DIFF-03",
+      "section": "Section 5 - Differential Profiling",
+      "description": "Controlled verification of regression, optimization, added, removed, call count deltas, severity & zero-baseline math",
+      "preconditions": "Controlled baseline/comparison cProfile datasets",
+      "input_data": "regressed_fn, optimized_fn, new_added_fn, removed_legacy_fn, zero_baseline_fn",
+      "expected_result": "Accurate statuses (regressed/improved/added/removed), zero-baseline pct_change=None without ZeroDivisionError",
+      "actual_result": "statuses={\"regressed_fn\": {\"status\": \"regressed\", \"severity\": \"critical\", \"pct\": 600.0}, \"optimized_fn\": {\"status\": \"improved\", \"severity\": \"improvement\", \"pct\": -92.0}, \"new_added_fn\": {\"status\": \"added\", \"severity\": \"critical\", \"pct\": null}, \"removed_legacy_fn\": {\"status\": \"removed\", \"severity\": \"improvement\", \"pct\": null}, \"zero_baseline_fn\": {\"status\": \"regressed\", \"severity\": \"critical\", \"pct\": null}}",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/database/qa_diff_controlled.db",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:42:24.186817+00:00"
+    },
+    {
+      "test_id": "INC-01",
+      "section": "Section 6 - Hung Process & Incidents",
+      "description": "Full watchdog failure matrix (timeout, crash, network failure, dedup/cooldown, external capabilities, recovery, JSON/HTML export)",
+      "preconditions": "QA backend + controlled targets running",
+      "input_data": "Healthy probe, slow-health timeout + repeat in cooldown, crash PID, unreachable port, status->recovered",
+      "expected_result": "Distinct failure kinds, single deduplicated incident occurrence_count=2, cooldown blocked 2nd snapshot, external unavailable_capabilities disclosed",
+      "actual_result": "dedup_ok=True, occurrences=2, crash=process_crashed, net=network_failure, json_bytes=3333, html_bytes=4402",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section6_diagnostic_snapshot.html",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:42:26.488895+00:00"
+    },
+    {
+      "test_id": "INC-02",
+      "section": "Section 6 - Hung Process & Incidents",
+      "description": "In-process event-loop hang captures thread dumps + coroutine states and diagnostic snapshots remain bounded",
+      "preconditions": "TACHYON_WATCHDOG_MAX_DIAGNOSTIC_SNAPSHOTS=10",
+      "input_data": "Trigger self event_loop_hang + trigger >10 crash snapshots",
+      "expected_result": "diagnostic_hang snapshot includes thread_dumps and async tasks; diagnostic_hang count <= 10",
+      "actual_result": "loop_hang_kind=event_loop_hang, has_dumps=True, has_coros=True, diag_snap_count=10",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section5_6_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:42:26.716425+00:00"
+    },
+    {
+      "test_id": "DIFF-04",
+      "section": "Section 5 - Differential Profiling",
+      "description": "Open generated HTML comparison & diagnostic reports in real Chrome browser and assert zero XSS alert dialogs",
+      "preconditions": "Saved HTML reports from comparison and incident endpoints",
+      "input_data": "Open section5_comparison_report.html and section6_diagnostic_snapshot.html in headless Chrome",
+      "expected_result": "Reports render cleanly with zero JS alert dialogs triggered",
+      "actual_result": "cmp_ok=True (alerts=0), diag_ok=True (alerts=0)",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/screenshots/18_verified_comparison_report_xss_safe.png; qa/evidence/screenshots/19_verified_diagnostic_snapshot_report.png",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:42:31.034920+00:00"
+    }
+  ]
+}

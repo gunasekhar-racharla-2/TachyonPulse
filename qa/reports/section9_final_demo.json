@@ -1,0 +1,22 @@
+{
+  "generated_at": "2026-12-10T11:48:42.008476+00:00",
+  "total": 1,
+  "passed": 1,
+  "failed": 0,
+  "blocked": 0,
+  "records": [
+    {
+      "test_id": "DEMO-01",
+      "section": "Section 9 - Final Product Demonstration",
+      "description": "Complete customer demo: sample app connect -> event-loop blocker -> diagnostic snapshot/stack -> fix -> differential comparison -> reports -> recovery",
+      "preconditions": "Sample FastAPI app + QA backend + QA frontend running",
+      "input_data": "Execute 13-step demonstration across Playwright UI, APIs, Watchdog, Sessions, and Differential Profiling",
+      "expected_result": "Blocker detected with stack snapshot & exported HTML/JSON; fix yields measurable speedup and recovered incident status",
+      "actual_result": "sample slow=24.75ms -> fast=1.98ms; quantified speedup=10.64x (90.61% latency drop); recovered=recovered",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/screenshots/demo_01_connected_sample_app.png; qa/evidence/screenshots/demo_02_live_monitoring_healthy.png; qa/evidence/screenshots/demo_03_blocker_detected_alerts.png; qa/evidence/screenshots/demo_04_incident_stack_trace_inspection.png; qa/evidence/screenshots/demo_05_recovered_after_fix.png; qa/evidence/screenshots/demo_06_before_after_comparison.png; qa/evidence/screenshots/demo_07_differential_report_browser.png",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:48:41.572638+00:00"
+    }
+  ]
+}

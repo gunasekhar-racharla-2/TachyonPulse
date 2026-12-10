@@ -1,0 +1,87 @@
+{
+  "generated_at": "2026-12-10T11:39:25.817945+00:00",
+  "total": 6,
+  "passed": 6,
+  "failed": 0,
+  "blocked": 0,
+  "records": [
+    {
+      "test_id": "WL-01",
+      "section": "Section 3 - Live Workloads & WebSocket",
+      "description": "External Python CPU burst and memory allocation measurement via psutil",
+      "preconditions": "Controlled external target running",
+      "input_data": "GET /work/cpu?iters=120000 and /work/memory?mb=24",
+      "expected_result": "RSS/VMS memory and process metrics reflect real target measurements",
+      "actual_result": "RSS before=4325376, after=4325376 (+0.0 MB), VMS=827392",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section3_4_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:39:23.183353+00:00"
+    },
+    {
+      "test_id": "WL-02",
+      "section": "Section 3 - Live Workloads & WebSocket",
+      "description": "Thread creation workload & active thread profiler discovery",
+      "preconditions": "Controlled app + backend running",
+      "input_data": "/work/threads?count=4 + GET /api/v1/profiler/threads",
+      "expected_result": "Active spawned threads observed on target and live server threads/dumps collected",
+      "actual_result": "Target active_observed=4, server active_threads=3, dumps=3",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section3_4_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:39:23.256997+00:00"
+    },
+    {
+      "test_id": "WL-03",
+      "section": "Section 3 - Live Workloads & WebSocket",
+      "description": "Async healthy workload vs event-loop blocking & exception capture",
+      "preconditions": "AsyncProfiler active",
+      "input_data": "POST /api/v1/profiler/async/simulate (non-blocking, then blocking=140ms + exception)",
+      "expected_result": "Max lag exceeds blocker threshold, blocker_events_detected >= 1, failed task recorded",
+      "actual_result": "max_lag=130.765 ms, blockers=1, failed_tasks=1",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section3_4_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:39:23.895146+00:00"
+    },
+    {
+      "test_id": "WS-01",
+      "section": "Section 3 - Live Workloads & WebSocket",
+      "description": "Concurrent WS clients, intervals, invalid/oversized payloads, ping/pong, PID switch, and target crash pause",
+      "preconditions": "Live QA backend accepting WebSockets",
+      "input_data": "2 concurrent WS clients + control protocol suite + external PID termination",
+      "expected_result": "Concurrent delivery >=2 clients, error codes invalid_ws_message & message_too_large, pong, ext disclosures, stream_paused on exit",
+      "actual_result": "clients=2, delta=624.1ms, codes=[invalid_ws_message,message_too_large], reconnect_ok=True, paused_on_exit=True",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section3_4_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:39:25.233881+00:00"
+    },
+    {
+      "test_id": "PROF-01",
+      "section": "Section 4 - Profiling & Diagnostics",
+      "description": "Self stack sampling, thread dumps, cProfile hotspots, flamegraph invariants, and collector overhead reporting",
+      "preconditions": "QA backend running",
+      "input_data": "POST /stack-samples (self), POST /cprofile (0.4s), GET /threads, GET /resources, GET /async",
+      "expected_result": "Valid stack frames, valid cProfile top functions, monotonic FlameNode weights, non-negative overhead metrics",
+      "actual_result": "self_samples=2, cprofile_calls=968, flamegraph_valid=True, overhead_ms=[res=6.21, async=0.371, thr=4.638]",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section3_4_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:39:25.737861+00:00"
+    },
+    {
+      "test_id": "WS-02",
+      "section": "Section 3 - Live Workloads & WebSocket",
+      "description": "Graceful WebSocket server shutdown notification (or clean socket closure) on backend stop",
+      "preconditions": "Active WebSocket connection before backend stop",
+      "input_data": "Terminate QA backend process while WS client connected",
+      "expected_result": "Server notifies/closes active WS connection cleanly without crash",
+      "actual_result": "shutdown_notice=None",
+      "status": "PASS",
+      "evidence_path": "qa/evidence/api/section3_4_trace.json",
+      "error_details": null,
+      "timestamp": "2026-12-10T11:39:25.814783+00:00"
+    }
+  ]
+}

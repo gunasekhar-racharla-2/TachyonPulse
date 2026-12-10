@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TachyonPulse Comparison Report — qa-diff-cand vs qa-diff-base</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; padding: 32px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #020617; color: #e2e8f0; line-height: 1.5;
+    }
+    .container { max-width: 1200px; margin: 0 auto; }
+    h1 { margin: 0 0 6px; font-size: 24px; color: #f8fafc; }
+    h2 { margin: 0 0 12px; font-size: 16px; color: #f1f5f9; }
+    .meta { color: #94a3b8; font-size: 13px; margin-bottom: 24px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card {
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 10px;
+      padding: 16px; margin-bottom: 20px;
+    }
+    .kpi-label { font-size: 12px; color: #94a3b8; }
+    .kpi-val { font-size: 20px; font-weight: 700; margin-top: 4px; font-family: ui-monospace, monospace; }
+    .warn-box { border-color: rgba(245, 158, 11, 0.4); background: rgba(120, 53, 15, 0.2); }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { padding: 10px 10px; border-bottom: 1px solid #1e293b; text-align: left; vertical-align: top; }
+    th { color: #94a3b8; font-weight: 600; font-size: 12px; text-transform: uppercase; }
+    .num { text-align: right; font-family: ui-monospace, monospace; white-space: nowrap; }
+    .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+    .empty { text-align: center; color: #64748b; padding: 20px; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; font-family: ui-monospace, monospace; }
+    .badge-red { background: rgba(244, 63, 94, 0.2); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.4); }
+    .badge-amber { background: rgba(245, 158, 11, 0.2); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .badge-green { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .badge-slate { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+    code { font-family: ui-monospace, monospace; color: #67e8f9; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>TachyonPulse Differential Profiling Report</h1>
+    <div class="meta">
+      Comparison: <strong>qa-diff-cand vs qa-diff-base</strong> · ID: <code>5d57576ce5834175a6925d4a5b92d07d</code> ·
+      Generated: 2026-12-10T11:37:55.147435+00:00
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div class="kpi-label">Overall Status</div>
+        <div class="kpi-val">REGRESSED</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Compatibility</div>
+        <div class="kpi-val">COMPATIBLE</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Regressions</div>
+        <div class="kpi-val" style="color:#fda4af">30</div>
+      </div>
+      <div class="card">
+        <div class="kpi-label">Improvements</div>
+        <div class="kpi-val" style="color:#6ee7b7">0</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <h2>Session Pair Summary</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Role</th><th>Session</th><th>PID</th><th>Status</th>
+            <th class="num">Resource Samples</th><th class="num">cProfile Snapshots</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Baseline</td>
+            <td>qa-diff-cand <code>(86e33869)</code></td>
+            <td>20600</td>
+            <td>stopped</td>
+            <td class="num">3</td>
+            <td class="num">1</td>
+          </tr>
+          <tr>
+            <td>Comparison</td>
+            <td>qa-diff-base <code>(c631efcf)</code></td>
+            <td>20600</td>
+            <td>stopped</td>
+            <td class="num">2</td>
+            <td class="num">1</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    
+
+    <section class="card">
+      <h2>Session Resource &amp; Async Metric Deltas</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Metric</th><th>Status</th><th class="num">Baseline</th>
+            <th class="num">Comparison</th><th class="num">Abs Delta</th><th class="num">% Change</th>
+          </tr>
+        </thead>
+        <tbody>
+        <tr>
+          <td>Average Process CPU</td>
+          <td><span class="badge badge-slate">unchanged</span></td>
+          <td class="num">0.00 %</td>
+          <td class="num">0.00 %</td>
+          <td class="num">0.00 %</td>
+          <td class="num">—</td>
+        </tr>
+        
+        <tr>
+          <td>Average Memory RSS</td>
+          <td><span class="badge badge-slate">unchanged</span></td>
+          <td class="num">86.19 MB</td>
+          <td class="num">84.62 MB</td>
+          <td class="num">-1.57 MB</td>
+          <td class="num">-1.8%</td>
+        </tr>
+        
+        <tr>
+          <td>Max Event-Loop Lag</td>
+          <td><span class="badge badge-slate">unchanged</span></td>
+          <td class="num">8.39 ms</td>
+          <td class="num">15.68 ms</td>
+          <td class="num">+7.29 ms</td>
+          <td class="num">+86.8%</td>
+        </tr>
+        
+        <tr>
+          <td>Average Active Threads</td>
+          <td><span class="badge badge-slate">unchanged</span></td>
+          <td class="num">6.00 threads</td>
+          <td class="num">6.00 threads</td>
+          <td class="num">0.00 threads</td>
+          <td class="num">0.0%</td>
+        </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Regression &amp; Improvement Findings</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Severity</th><th>Category</th><th>Finding</th>
+            <th class="num">Baseline</th><th class="num">Comparison</th><th class="num">Delta</th>
+          </tr>
+        </thead>
+        <tbody>
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: &lt;built-in method psutil_windows.proc_is_suspended&gt;</strong><div class="sub">Function &lt;built-in method psutil_windows.proc_is_suspended&gt; (~:0) appeared in comparison with 12.56 ms cumulative time (2 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">12.56 ms</td>
+          <td class="num">+12.56 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: &lt;method &#x27;run&#x27; of &#x27;_contextvars.Context&#x27; objects&gt;</strong><div class="sub">&lt;method &#x27;run&#x27; of &#x27;_contextvars.Context&#x27; objects&gt; (~:0) cumulative time increased from 9.21 ms to 19.36 ms (+10.15 ms, +110.2%).</div></td>
+          <td class="num">9.21 ms</td>
+          <td class="num">19.36 ms</td>
+          <td class="num">+10.15 ms (+110.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: run</strong><div class="sub">run (thread.py:71) cumulative time increased from 0.40 ms to 3.46 ms (+3.06 ms, +770.3%).</div></td>
+          <td class="num">0.40 ms</td>
+          <td class="num">3.46 ms</td>
+          <td class="num">+3.06 ms (+770.3%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: collect</strong><div class="sub">collect (resource_monitor.py:62) cumulative time increased from 6.32 ms to 14.79 ms (+8.47 ms, +134.0%).</div></td>
+          <td class="num">6.32 ms</td>
+          <td class="num">14.79 ms</td>
+          <td class="num">+8.47 ms (+134.0%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: status</strong><div class="sub">Function status (_pswindows.py:1040) appeared in comparison with 12.57 ms cumulative time (2 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">12.57 ms</td>
+          <td class="num">+12.57 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: num_threads</strong><div class="sub">num_threads (__init__.py:937) cumulative time increased from 5.22 ms to 19.36 ms (+14.13 ms, +270.6%).</div></td>
+          <td class="num">5.22 ms</td>
+          <td class="num">19.36 ms</td>
+          <td class="num">+14.13 ms (+270.6%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: &lt;built-in method psutil_windows.proc_info&gt;</strong><div class="sub">&lt;built-in method psutil_windows.proc_info&gt; (~:0) cumulative time increased from 5.20 ms to 19.25 ms (+14.04 ms, +269.9%).</div></td>
+          <td class="num">5.20 ms</td>
+          <td class="num">19.25 ms</td>
+          <td class="num">+14.04 ms (+269.9%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: wrapper</strong><div class="sub">wrapper (_pswindows.py:663) cumulative time increased from 5.32 ms to 32.35 ms (+27.03 ms, +508.2%).</div></td>
+          <td class="num">5.32 ms</td>
+          <td class="num">32.35 ms</td>
+          <td class="num">+27.03 ms (+508.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: _proc_info</strong><div class="sub">_proc_info (_pswindows.py:721) cumulative time increased from 5.21 ms to 19.28 ms (+14.07 ms, +270.0%).</div></td>
+          <td class="num">5.21 ms</td>
+          <td class="num">19.28 ms</td>
+          <td class="num">+14.07 ms (+270.0%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: scan_tasks</strong><div class="sub">scan_tasks (async_profiler.py:187) cumulative time increased from 0.70 ms to 2.25 ms (+1.55 ms, +221.1%).</div></td>
+          <td class="num">0.70 ms</td>
+          <td class="num">2.25 ms</td>
+          <td class="num">+1.55 ms (+221.1%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: status</strong><div class="sub">Function status (__init__.py:750) appeared in comparison with 12.59 ms cumulative time (2 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">12.59 ms</td>
+          <td class="num">+12.59 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: num_threads</strong><div class="sub">num_threads (_pswindows.py:924) cumulative time increased from 5.22 ms to 19.34 ms (+14.12 ms, +270.4%).</div></td>
+          <td class="num">5.22 ms</td>
+          <td class="num">19.34 ms</td>
+          <td class="num">+14.12 ms (+270.4%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: get_process_metadata</strong><div class="sub">Function get_process_metadata (external_pid.py:192) appeared in comparison with 19.73 ms cumulative time (1 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">19.73 ms</td>
+          <td class="num">+19.73 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: run</strong><div class="sub">run (thread.py:81) cumulative time increased from 0.56 ms to 35.15 ms (+34.58 ms, +6120.9%).</div></td>
+          <td class="num">0.56 ms</td>
+          <td class="num">35.15 ms</td>
+          <td class="num">+34.58 ms (+6120.9%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: wrapper</strong><div class="sub">wrapper (_common.py:367) cumulative time increased from 5.24 ms to 19.50 ms (+14.26 ms, +272.2%).</div></td>
+          <td class="num">5.24 ms</td>
+          <td class="num">19.50 ms</td>
+          <td class="num">+14.26 ms (+272.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-red">CRITICAL</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: _run</strong><div class="sub">_run (events.py:92) cumulative time increased from 9.31 ms to 19.61 ms (+10.30 ms, +110.7%).</div></td>
+          <td class="num">9.31 ms</td>
+          <td class="num">19.61 ms</td>
+          <td class="num">+10.30 ms (+110.7%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>call_count</code></td>
+          <td><strong>Call Count Spike: _poll</strong><div class="sub">_poll (windows_events.py:762) calls increased from 35 to 46 (+11, +31.4%).</div></td>
+          <td class="num">35.00 calls</td>
+          <td class="num">46.00 calls</td>
+          <td class="num">+11.00 calls (+31.4%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: _collect_and_persist_once</strong><div class="sub">_collect_and_persist_once (session_manager.py:158) cumulative time increased from 6.88 ms to 7.92 ms (+1.05 ms, +15.2%).</div></td>
+          <td class="num">6.88 ms</td>
+          <td class="num">7.92 ms</td>
+          <td class="num">+1.05 ms (+15.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>call_count</code></td>
+          <td><strong>Call Count Spike: &lt;built-in method _overlapped.GetQueuedCompletionStatus&gt;</strong><div class="sub">&lt;built-in method _overlapped.GetQueuedCompletionStatus&gt; (~:0) calls increased from 36 to 52 (+16, +44.4%).</div></td>
+          <td class="num">36.00 calls</td>
+          <td class="num">52.00 calls</td>
+          <td class="num">+16.00 calls (+44.4%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: validate_pid</strong><div class="sub">Function validate_pid (external_pid.py:61) appeared in comparison with 6.66 ms cumulative time (1 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">6.66 ms</td>
+          <td class="num">+6.66 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: _build_telemetry</strong><div class="sub">Function _build_telemetry (ws_manager.py:115) appeared in comparison with 3.49 ms cumulative time (6 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">3.49 ms</td>
+          <td class="num">+3.49 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>call_count</code></td>
+          <td><strong>Call Count Spike: _run_once</strong><div class="sub">_run_once (base_events.py:1966) calls increased from 36 to 46 (+10, +27.8%).</div></td>
+          <td class="num">36.00 calls</td>
+          <td class="num">46.00 calls</td>
+          <td class="num">+10.00 calls (+27.8%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: extract_stack</strong><div class="sub">Function extract_stack (traceback.py:251) appeared in comparison with 2.09 ms cumulative time (6 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">2.09 ms</td>
+          <td class="num">+2.09 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: extract</strong><div class="sub">Function extract (traceback.py:437) appeared in comparison with 2.05 ms cumulative time (6 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">2.05 ms</td>
+          <td class="num">+2.05 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>call_count</code></td>
+          <td><strong>Call Count Spike: select</strong><div class="sub">select (windows_events.py:444) calls increased from 35 to 46 (+11, +31.4%).</div></td>
+          <td class="num">35.00 calls</td>
+          <td class="num">46.00 calls</td>
+          <td class="num">+11.00 calls (+31.4%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>execution_time</code></td>
+          <td><strong>Execution Time Regression: _session_loop</strong><div class="sub">_session_loop (session_manager.py:138) cumulative time increased from 6.95 ms to 8.02 ms (+1.07 ms, +15.5%).</div></td>
+          <td class="num">6.95 ms</td>
+          <td class="num">8.02 ms</td>
+          <td class="num">+1.07 ms (+15.5%)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: collect_snapshot</strong><div class="sub">Function collect_snapshot (thread_profiler.py:40) appeared in comparison with 3.15 ms cumulative time (2 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">3.15 ms</td>
+          <td class="num">+3.15 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: _extract_from_extended_frame_gen</strong><div class="sub">Function _extract_from_extended_frame_gen (traceback.py:459) appeared in comparison with 2.02 ms cumulative time (6 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">2.02 ms</td>
+          <td class="num">+2.02 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: _sender_loop</strong><div class="sub">Function _sender_loop (ws_manager.py:305) appeared in comparison with 5.53 ms cumulative time (8 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">5.53 ms</td>
+          <td class="num">+5.53 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><span class="badge badge-amber">WARNING</span></td>
+          <td><code>cpu_hotspot</code></td>
+          <td><strong>New CPU Hotspot: _get_serialized_telemetry</strong><div class="sub">Function _get_serialized_telemetry (ws_manager.py:189) appeared in comparison with 4.14 ms cumulative time (6 calls).</div></td>
+          <td class="num">0.00 ms</td>
+          <td class="num">4.14 ms</td>
+          <td class="num">+4.14 ms (—)</td>
+        </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h2>Function-Level Execution Comparison</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Function</th><th>Status</th><th class="num">Calls</th>
+            <th class="num">Self Time</th><th class="num">Cumulative Time</th><th class="num">Delta</th>
+          </tr>
+        </thead>
+        <tbody>
+        <tr>
+          <td><code>&lt;built-in method _overlapped.GetQueuedCompletionStatus&gt;</code><div class="sub">~:0</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">36 &rarr; 52 (+16)</td>
+          <td class="num">493.73 ms &rarr; 451.93 ms</td>
+          <td class="num">493.73 ms &rarr; 451.93 ms</td>
+          <td class="num">-41.80 ms (-8.5%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>run</code><div class="sub">thread.py:81</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 6 (+5)</td>
+          <td class="num">0.02 ms &rarr; 0.15 ms</td>
+          <td class="num">0.56 ms &rarr; 35.15 ms</td>
+          <td class="num">+34.58 ms (+6120.9%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_run_once</code><div class="sub">base_events.py:1966</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">36 &rarr; 46 (+10)</td>
+          <td class="num">0.44 ms &rarr; 0.95 ms</td>
+          <td class="num">504.77 ms &rarr; 538.95 ms</td>
+          <td class="num">+34.18 ms (+6.8%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>wrapper</code><div class="sub">_pswindows.py:663</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">5 &rarr; 17 (+12)</td>
+          <td class="num">0.02 ms &rarr; 0.09 ms</td>
+          <td class="num">5.32 ms &rarr; 32.35 ms</td>
+          <td class="num">+27.03 ms (+508.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>select</code><div class="sub">windows_events.py:444</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">35 &rarr; 46 (+11)</td>
+          <td class="num">0.08 ms &rarr; 0.16 ms</td>
+          <td class="num">494.72 ms &rarr; 517.31 ms</td>
+          <td class="num">+22.58 ms (+4.6%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_poll</code><div class="sub">windows_events.py:762</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">35 &rarr; 46 (+11)</td>
+          <td class="num">0.26 ms &rarr; 0.57 ms</td>
+          <td class="num">494.64 ms &rarr; 517.03 ms</td>
+          <td class="num">+22.39 ms (+4.5%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>get_process_metadata</code><div class="sub">external_pid.py:192</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 1 (+1)</td>
+          <td class="num">— &rarr; 0.10 ms</td>
+          <td class="num">— &rarr; 19.73 ms</td>
+          <td class="num">+19.73 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>wrapper</code><div class="sub">_common.py:367</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">3 &rarr; 10 (+7)</td>
+          <td class="num">0.01 ms &rarr; 0.09 ms</td>
+          <td class="num">5.24 ms &rarr; 19.50 ms</td>
+          <td class="num">+14.26 ms (+272.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>num_threads</code><div class="sub">__init__.py:937</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 3 (+2)</td>
+          <td class="num">0.00 ms &rarr; 0.01 ms</td>
+          <td class="num">5.22 ms &rarr; 19.36 ms</td>
+          <td class="num">+14.13 ms (+270.6%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>num_threads</code><div class="sub">_pswindows.py:924</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 3 (+2)</td>
+          <td class="num">0.00 ms &rarr; 0.01 ms</td>
+          <td class="num">5.22 ms &rarr; 19.34 ms</td>
+          <td class="num">+14.12 ms (+270.4%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_proc_info</code><div class="sub">_pswindows.py:721</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 3 (+2)</td>
+          <td class="num">0.01 ms &rarr; 0.02 ms</td>
+          <td class="num">5.21 ms &rarr; 19.28 ms</td>
+          <td class="num">+14.07 ms (+270.0%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>&lt;built-in method psutil_windows.proc_info&gt;</code><div class="sub">~:0</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 3 (+2)</td>
+          <td class="num">5.20 ms &rarr; 19.25 ms</td>
+          <td class="num">5.20 ms &rarr; 19.25 ms</td>
+          <td class="num">+14.04 ms (+269.9%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>status</code><div class="sub">__init__.py:750</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 2 (+2)</td>
+          <td class="num">— &rarr; 0.01 ms</td>
+          <td class="num">— &rarr; 12.59 ms</td>
+          <td class="num">+12.59 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>status</code><div class="sub">_pswindows.py:1040</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 2 (+2)</td>
+          <td class="num">— &rarr; 0.02 ms</td>
+          <td class="num">— &rarr; 12.57 ms</td>
+          <td class="num">+12.57 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>&lt;built-in method psutil_windows.proc_is_suspended&gt;</code><div class="sub">~:0</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 2 (+2)</td>
+          <td class="num">— &rarr; 12.56 ms</td>
+          <td class="num">— &rarr; 12.56 ms</td>
+          <td class="num">+12.56 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_run</code><div class="sub">events.py:92</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">42 &rarr; 75 (+33)</td>
+          <td class="num">0.10 ms &rarr; 0.25 ms</td>
+          <td class="num">9.31 ms &rarr; 19.61 ms</td>
+          <td class="num">+10.30 ms (+110.7%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>&lt;method &#x27;run&#x27; of &#x27;_contextvars.Context&#x27; objects&gt;</code><div class="sub">~:0</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">42 &rarr; 75 (+33)</td>
+          <td class="num">0.17 ms &rarr; 0.47 ms</td>
+          <td class="num">9.21 ms &rarr; 19.36 ms</td>
+          <td class="num">+10.15 ms (+110.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>collect</code><div class="sub">resource_monitor.py:62</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 2 (+1)</td>
+          <td class="num">0.09 ms &rarr; 0.21 ms</td>
+          <td class="num">6.32 ms &rarr; 14.79 ms</td>
+          <td class="num">+8.47 ms (+134.0%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>validate_pid</code><div class="sub">external_pid.py:61</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 1 (+1)</td>
+          <td class="num">— &rarr; 0.04 ms</td>
+          <td class="num">— &rarr; 6.66 ms</td>
+          <td class="num">+6.66 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_sender_loop</code><div class="sub">ws_manager.py:305</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 8 (+8)</td>
+          <td class="num">— &rarr; 0.14 ms</td>
+          <td class="num">— &rarr; 5.53 ms</td>
+          <td class="num">+5.53 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_get_serialized_telemetry</code><div class="sub">ws_manager.py:189</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 6 (+6)</td>
+          <td class="num">— &rarr; 0.06 ms</td>
+          <td class="num">— &rarr; 4.14 ms</td>
+          <td class="num">+4.14 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_build_telemetry</code><div class="sub">ws_manager.py:115</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 6 (+6)</td>
+          <td class="num">— &rarr; 0.09 ms</td>
+          <td class="num">— &rarr; 3.49 ms</td>
+          <td class="num">+3.49 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>collect_snapshot</code><div class="sub">thread_profiler.py:40</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 2 (+2)</td>
+          <td class="num">— &rarr; 0.41 ms</td>
+          <td class="num">— &rarr; 3.15 ms</td>
+          <td class="num">+3.15 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>run</code><div class="sub">thread.py:71</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">1 &rarr; 6 (+5)</td>
+          <td class="num">0.01 ms &rarr; 0.07 ms</td>
+          <td class="num">0.40 ms &rarr; 3.46 ms</td>
+          <td class="num">+3.06 ms (+770.3%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>extract_stack</code><div class="sub">traceback.py:251</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 6 (+6)</td>
+          <td class="num">— &rarr; 0.03 ms</td>
+          <td class="num">— &rarr; 2.09 ms</td>
+          <td class="num">+2.09 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>extract</code><div class="sub">traceback.py:437</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 6 (+6)</td>
+          <td class="num">— &rarr; 0.03 ms</td>
+          <td class="num">— &rarr; 2.05 ms</td>
+          <td class="num">+2.05 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_extract_from_extended_frame_gen</code><div class="sub">traceback.py:459</div></td>
+          <td><span class="badge badge-red">added</span></td>
+          <td class="num">— &rarr; 6 (+6)</td>
+          <td class="num">— &rarr; 0.49 ms</td>
+          <td class="num">— &rarr; 2.02 ms</td>
+          <td class="num">+2.02 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>scan_tasks</code><div class="sub">async_profiler.py:187</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">3 &rarr; 5 (+2)</td>
+          <td class="num">0.48 ms &rarr; 1.30 ms</td>
+          <td class="num">0.70 ms &rarr; 2.25 ms</td>
+          <td class="num">+1.55 ms (+221.1%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_session_loop</code><div class="sub">session_manager.py:138</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">2 &rarr; 2 (0)</td>
+          <td class="num">0.03 ms &rarr; 0.04 ms</td>
+          <td class="num">6.95 ms &rarr; 8.02 ms</td>
+          <td class="num">+1.07 ms (+15.5%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_collect_and_persist_once</code><div class="sub">session_manager.py:158</div></td>
+          <td><span class="badge badge-red">regressed</span></td>
+          <td class="num">2 &rarr; 2 (0)</td>
+          <td class="num">0.05 ms &rarr; 0.07 ms</td>
+          <td class="num">6.88 ms &rarr; 7.92 ms</td>
+          <td class="num">+1.05 ms (+15.2%)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_probe_loop</code><div class="sub">async_profiler.py:147</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">2 &rarr; — (-2)</td>
+          <td class="num">0.07 ms &rarr; —</td>
+          <td class="num">0.72 ms &rarr; —</td>
+          <td class="num">-0.72 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>cpu_percent</code><div class="sub">__init__.py:1789</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">1 &rarr; — (-1)</td>
+          <td class="num">0.01 ms &rarr; —</td>
+          <td class="num">0.54 ms &rarr; —</td>
+          <td class="num">-0.54 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>cpu_times</code><div class="sub">__init__.py:1690</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">1 &rarr; — (-1)</td>
+          <td class="num">0.00 ms &rarr; —</td>
+          <td class="num">0.49 ms &rarr; —</td>
+          <td class="num">-0.49 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>cpu_times</code><div class="sub">_pswindows.py:258</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">1 &rarr; — (-1)</td>
+          <td class="num">0.03 ms &rarr; —</td>
+          <td class="num">0.48 ms &rarr; —</td>
+          <td class="num">-0.48 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>sleep</code><div class="sub">tasks.py:687</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">18 &rarr; — (-18)</td>
+          <td class="num">0.11 ms &rarr; —</td>
+          <td class="num">0.42 ms &rarr; —</td>
+          <td class="num">-0.42 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>record_metrics_batch</code><div class="sub">repository.py:198</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">1 &rarr; — (-1)</td>
+          <td class="num">0.03 ms &rarr; —</td>
+          <td class="num">0.39 ms &rarr; —</td>
+          <td class="num">-0.39 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_monitor_loop</code><div class="sub">watchdog.py:194</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">6 &rarr; — (-6)</td>
+          <td class="num">0.08 ms &rarr; —</td>
+          <td class="num">0.36 ms &rarr; —</td>
+          <td class="num">-0.36 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>serve</code><div class="sub">server.py:88</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">5 &rarr; — (-5)</td>
+          <td class="num">0.01 ms &rarr; —</td>
+          <td class="num">0.30 ms &rarr; —</td>
+          <td class="num">-0.30 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>collect_snapshot</code><div class="sub">async_profiler.py:344</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">1 &rarr; — (-1)</td>
+          <td class="num">0.05 ms &rarr; —</td>
+          <td class="num">0.29 ms &rarr; —</td>
+          <td class="num">-0.29 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>_serve</code><div class="sub">server.py:92</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">5 &rarr; — (-5)</td>
+          <td class="num">0.01 ms &rarr; —</td>
+          <td class="num">0.29 ms &rarr; —</td>
+          <td class="num">-0.29 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>main_loop</code><div class="sub">server.py:242</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">5 &rarr; — (-5)</td>
+          <td class="num">0.05 ms &rarr; —</td>
+          <td class="num">0.28 ms &rarr; —</td>
+          <td class="num">-0.28 ms (—)</td>
+        </tr>
+        
+        <tr>
+          <td><code>run_in_tx</code><div class="sub">database.py:167</div></td>
+          <td><span class="badge badge-green">removed</span></td>
+          <td class="num">1 &rarr; — (-1)</td>
+          <td class="num">0.01 ms &rarr; —</td>
+          <td class="num">0.28 ms &rarr; —</td>
+          <td class="num">-0.28 ms (—)</td>
+        </tr>
+        </tbody>
+      </table>
+    </section>
+  </div>
+</body>
+</html>

@@ -57,6 +57,7 @@ frontend/dist/
 frontend/dist-ssr/
 frontend/build/
 .vite/
+*.tsbuildinfo
 *.local
 npm-debug.log*
 yarn-debug.log*
@@ -84,3 +85,13 @@ lerna-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# =========================
+# QA Evidence & Local Artifacts (retained on disk, excluded from Git)
+# =========================
+qa/evidence/screenshots/
+qa/evidence/logs/
+qa/evidence/api/demo_diagnostic_snapshot.json
+qa/evidence/api/section2_inputs_trace.json
+qa/evidence/api/section3_4_trace.json
+qa/scripts/_diff_probe.py

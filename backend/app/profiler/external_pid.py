@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 import traceback
+from collections import OrderedDict
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,8 +31,9 @@ from app.models.schemas import (
     StackSampleSnapshot,
     ThreadStackSample,
 )
+from app.profiler.flamegraph import build_flamegraph_from_stack_samples
 
-_PYTHON_NAME_PREFIXES = ("python", "pypy", "uvicorn", "gunicorn", "pytest")
+_PYTHON_NAME_PREFIXES = ("python", "pypy", "uvicorn", "gunicorn", "pytest", "py.exe", "pyw.exe")
 
 
 def _looks_like_python_process(name: str, exe: str | None, cmdline: list[str]) -> bool:
@@ -52,6 +54,9 @@ class ExternalPidProfiler:
 
     def __init__(self) -> None:
         self._current_pid = os.getpid()
+        self._static_meta_cache: OrderedDict[
+            tuple[int, float], tuple[int | None, str | None, list[str], str | None, str | None]
+        ] = OrderedDict()
 
     def validate_pid(self, pid: int) -> psutil.Process:
         """Validate PID format, existence, and basic OS inspectability."""
@@ -112,42 +117,52 @@ class ExternalPidProfiler:
         limit: int = 100,
         include_inaccessible: bool = True,
     ) -> list[ProcessSummary]:
-        """Discover running Python processes using psutil."""
+        """Discover running Python processes using fast two-stage psutil filtering."""
         results: list[ProcessSummary] = []
-        attrs = ["pid", "name", "status", "username", "cmdline", "exe", "create_time", "num_threads", "memory_info"]
 
-        for proc in psutil.process_iter(attrs=None):
+        for proc in psutil.process_iter(attrs=["pid", "name"]):
             if len(results) >= limit:
                 break
-            pid = proc.pid
+            info = getattr(proc, "info", None) or {}
+            pid = info.get("pid") or proc.pid
             if pid <= 0:
                 continue
+            name = info.get("name") or ""
+            lowered_name = name.lower()
+
+            # Fast pre-filter: skip non-Python OS processes before querying heavy attributes.
+            if name and not any(lowered_name.startswith(prefix) for prefix in _PYTHON_NAME_PREFIXES):
+                continue
+
             try:
-                info = proc.as_dict(attrs=attrs, ad_value=None)
-                name = info.get("name") or ""
-                exe = info.get("exe")
-                cmdline = info.get("cmdline") or []
-                is_python = _looks_like_python_process(name, exe, cmdline)
+                with proc.oneshot():
+                    resolved_name = name or proc.name()
+                    exe = self._safe_call(proc.exe)
+                    cmdline = self._safe_call(proc.cmdline) or []
+                    if not _looks_like_python_process(resolved_name, exe, cmdline):
+                        continue
 
-                # If AccessDenied prevented reading name/cmdline, skip unless explicitly current/accessible.
-                if not is_python:
-                    continue
+                    status = str(proc.status())
+                    username = self._safe_call(proc.username)
+                    create_time = float(proc.create_time())
+                    num_threads = int(proc.num_threads())
+                    mem_info = proc.memory_info()
+                    cpu_pct = round(float(proc.cpu_percent(interval=None)), 2)
 
-                mem_info = info.get("memory_info")
                 rss = int(mem_info.rss) if mem_info is not None else None
                 cmd_preview = " ".join(cmdline)[:200] if cmdline else None
                 results.append(
                     ProcessSummary(
                         pid=pid,
-                        name=name,
-                        status=str(info.get("status") or "unknown"),
+                        name=resolved_name,
+                        status=status,
                         is_current_process=(pid == self._current_pid),
                         accessible=True,
-                        username=info.get("username"),
-                        cpu_percent=round(float(proc.cpu_percent(interval=None)), 2),
+                        username=username,
+                        cpu_percent=cpu_pct,
                         memory_rss_bytes=rss,
-                        num_threads=info.get("num_threads"),
-                        create_time_epoch=info.get("create_time"),
+                        num_threads=num_threads,
+                        create_time_epoch=create_time,
                         cmdline_preview=cmd_preview,
                     )
                 )
@@ -155,10 +170,7 @@ class ExternalPidProfiler:
                 continue
             except psutil.AccessDenied as exc:
                 if include_inaccessible:
-                    try:
-                        proc_name = proc.name()
-                    except psutil.Error:
-                        proc_name = "protected-process"
+                    proc_name = name or "protected-process"
                     if "python" in proc_name.lower():
                         results.append(
                             ProcessSummary(
@@ -184,17 +196,26 @@ class ExternalPidProfiler:
             with proc.oneshot():
                 name = proc.name()
                 status = str(proc.status())
-                ppid = proc.ppid()
                 create_time = float(proc.create_time())
                 num_threads = int(proc.num_threads())
                 cpu_percent = float(proc.cpu_percent(interval=None))
                 mem_info = proc.memory_info()
                 mem_percent = float(proc.memory_percent())
 
-                exe = self._safe_call(proc.exe)
-                cmdline = self._safe_call(proc.cmdline) or []
-                cwd = self._safe_call(proc.cwd)
-                username = self._safe_call(proc.username)
+                cache_key = (pid, create_time)
+                cached = self._static_meta_cache.get(cache_key)
+                if cached is not None:
+                    ppid, exe, cmdline, cwd, username = cached
+                    self._static_meta_cache.move_to_end(cache_key)
+                else:
+                    ppid = proc.ppid()
+                    exe = self._safe_call(proc.exe)
+                    cmdline = self._safe_call(proc.cmdline) or []
+                    cwd = self._safe_call(proc.cwd)
+                    username = self._safe_call(proc.username)
+                    self._static_meta_cache[cache_key] = (ppid, exe, cmdline, cwd, username)
+                    if len(self._static_meta_cache) > 128:
+                        self._static_meta_cache.popitem(last=False)
         except psutil.NoSuchProcess as exc:
             raise ProcessNotFoundError(
                 f"Process with PID {pid} terminated during metadata capture.",
@@ -292,6 +313,7 @@ class ExternalPidProfiler:
             interval_ms=interval_ms,
             total_duration_ms=total_duration_ms,
             samples=samples,
+            flamegraph=build_flamegraph_from_stack_samples(samples, pid=pid),
         )
 
     @staticmethod

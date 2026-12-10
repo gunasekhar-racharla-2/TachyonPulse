@@ -1,0 +1,668 @@
+"""Hung process watchdog, bounded health checks, and automated diagnostic snapshots."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import os
+import time
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Literal
+from urllib.parse import urlparse
+
+import httpx
+import psutil
+
+from app.core.capabilities import detect_capabilities
+from app.core.config import Settings
+from app.core.exceptions import (
+    ProcessAccessDeniedError,
+    ProcessNotFoundError,
+    ProfilerValidationError,
+    ResourceNotFoundError,
+)
+from app.models.schemas import (
+    HealthCheckResult,
+    IncidentFailureKind,
+    IncidentResponse,
+    WatchTargetCreateRequest,
+    WatchTargetResponse,
+)
+from app.profiler.async_profiler import AsyncProfiler
+from app.profiler.external_pid import ExternalPidProfiler
+from app.profiler.resource_monitor import ResourceMonitor
+from app.profiler.thread_profiler import ThreadProfiler
+from app.storage.repository import ProfilerRepository
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _WatchTargetState:
+    id: str
+    name: str
+    pid: int | None
+    health_url: str | None
+    check_interval_ms: int
+    timeout_ms: int
+    cooldown_sec: float
+    failure_threshold: int
+    check_event_loop: bool
+    enabled: bool
+    consecutive_failures: int = 0
+    last_checked_at: datetime | None = None
+    last_checked_mono: float = 0.0
+    last_status: Literal[
+        "healthy", "degraded", "crashed", "unresponsive", "network_error", "pending"
+    ] = "pending"
+    last_latency_ms: float | None = None
+    last_error: str | None = None
+    active_incident_id: str | None = None
+    last_snapshot_mono: float = 0.0
+    probe_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def to_schema(self) -> WatchTargetResponse:
+        return WatchTargetResponse(
+            id=self.id,
+            name=self.name,
+            pid=self.pid,
+            health_url=self.health_url,
+            check_interval_ms=self.check_interval_ms,
+            timeout_ms=self.timeout_ms,
+            cooldown_sec=self.cooldown_sec,
+            failure_threshold=self.failure_threshold,
+            check_event_loop=self.check_event_loop,
+            enabled=self.enabled,
+            consecutive_failures=self.consecutive_failures,
+            last_checked_at=self.last_checked_at,
+            last_status=self.last_status,
+            last_latency_ms=self.last_latency_ms,
+            last_error=self.last_error,
+            active_incident_id=self.active_incident_id,
+        )
+
+
+class HungProcessMonitor:
+    """Monitors registered targets for timeouts/crashes and captures bounded snapshots."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        repository: ProfilerRepository,
+        resource_monitor: ResourceMonitor,
+        async_profiler: AsyncProfiler,
+        thread_profiler: ThreadProfiler,
+        external_pid_profiler: ExternalPidProfiler,
+    ) -> None:
+        self._settings = settings
+        self._repo = repository
+        self._resource_monitor = resource_monitor
+        self._async_profiler = async_profiler
+        self._thread_profiler = thread_profiler
+        self._external_pid_profiler = external_pid_profiler
+
+        self._current_pid = os.getpid()
+        self._targets: dict[str, _WatchTargetState] = {}
+        self._loop_task: asyncio.Task[None] | None = None
+        self._stop_event = asyncio.Event()
+        self._wake_event = asyncio.Event()
+
+    def start(self) -> None:
+        """Start the background watchdog loop when enabled."""
+        if not self._settings.watchdog_enabled:
+            return
+        if self._loop_task is not None and not self._loop_task.done():
+            return
+        self._stop_event.clear()
+        self._loop_task = asyncio.create_task(
+            self._monitor_loop(),
+            name="tachyon-watchdog-monitor",
+        )
+
+    async def stop(self) -> None:
+        """Stop the background watchdog loop gracefully."""
+        self._stop_event.set()
+        self._wake_event.set()
+        if self._loop_task is not None:
+            self._loop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._loop_task
+            self._loop_task = None
+
+    def register_target(self, request: WatchTargetCreateRequest) -> WatchTargetResponse:
+        """Validate and register a process/endpoint watch target."""
+        if request.pid is None and not request.health_url:
+            raise ProfilerValidationError(
+                "At least one of 'pid' or 'health_url' must be provided for a watch target.",
+                details={},
+            )
+        if request.health_url is not None:
+            parsed = urlparse(request.health_url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise ProfilerValidationError(
+                    "health_url must be a valid http:// or https:// URL.",
+                    details={"health_url": request.health_url},
+                )
+        if len(self._targets) >= self._settings.watchdog_max_targets:
+            raise ProfilerValidationError(
+                f"Maximum watch targets ({self._settings.watchdog_max_targets}) reached.",
+                details={"max_targets": self._settings.watchdog_max_targets},
+            )
+
+        target_id = uuid.uuid4().hex[:12]
+        state = _WatchTargetState(
+            id=target_id,
+            name=request.name,
+            pid=request.pid,
+            health_url=request.health_url,
+            check_interval_ms=request.check_interval_ms,
+            timeout_ms=request.timeout_ms,
+            cooldown_sec=request.cooldown_sec,
+            failure_threshold=request.failure_threshold,
+            check_event_loop=request.check_event_loop,
+            enabled=request.enabled,
+        )
+        self._targets[target_id] = state
+        self._wake_event.set()
+        return state.to_schema()
+
+    def list_targets(self) -> list[WatchTargetResponse]:
+        return [t.to_schema() for t in self._targets.values()]
+
+    def remove_target(self, target_id: str) -> None:
+        if target_id not in self._targets:
+            raise ResourceNotFoundError(
+                f"Watch target '{target_id}' was not found.",
+                details={"target_id": target_id},
+            )
+        self._targets.pop(target_id, None)
+
+    async def check_target_now(self, target_id: str) -> HealthCheckResult:
+        """Execute a bounded health probe immediately for a registered watch target."""
+        target = self._targets.get(target_id)
+        if target is None:
+            raise ResourceNotFoundError(
+                f"Watch target '{target_id}' was not found.",
+                details={"target_id": target_id},
+            )
+        return await self._probe_and_handle(target)
+
+    async def _monitor_loop(self) -> None:
+        while not self._stop_event.is_set():
+            self._wake_event.clear()
+            now_mono = time.monotonic()
+
+            due_targets = [
+                t
+                for t in list(self._targets.values())
+                if t.enabled and (now_mono - t.last_checked_mono) * 1000.0 >= t.check_interval_ms
+            ]
+            for target in due_targets:
+                if self._stop_event.is_set():
+                    break
+                try:
+                    await self._probe_and_handle(target)
+                except Exception:
+                    logger.exception("Watchdog probe failed unexpectedly for target %s.", target.id)
+
+            sleep_sec = 0.25
+            stop_wait = asyncio.create_task(self._stop_event.wait())
+            wake_wait = asyncio.create_task(self._wake_event.wait())
+            try:
+                await asyncio.wait(
+                    {stop_wait, wake_wait},
+                    timeout=sleep_sec,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+            finally:
+                for waiter in (stop_wait, wake_wait):
+                    waiter.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await waiter
+
+    async def _probe_and_handle(self, target: _WatchTargetState) -> HealthCheckResult:
+        async with target.probe_lock:
+            t0 = time.perf_counter()
+            prev_checked_at = target.last_checked_at
+            checked_at = datetime.now(timezone.utc)
+            target.last_checked_at = checked_at
+            target.last_checked_mono = time.monotonic()
+
+            healthy = True
+            process_alive: bool | None = None
+            process_access_denied = False
+            failure_kind: IncidentFailureKind | None = None
+            reason = "Target passed health check."
+
+            # 1. Check OS process liveness if PID is configured.
+            if target.pid is not None:
+                alive, denied, crash_reason = await asyncio.to_thread(
+                    self._check_pid_liveness, target.pid
+                )
+                process_alive = alive
+                process_access_denied = denied
+                if not alive:
+                    healthy = False
+                    failure_kind = "process_crashed"
+                    reason = crash_reason
+
+            # 2. Check HTTP health endpoint if configured and process did not already crash.
+            if healthy and target.health_url is not None:
+                http_ok, http_kind, http_reason = await self._probe_http_health(
+                    target.health_url,
+                    timeout_ms=target.timeout_ms,
+                    pid=target.pid,
+                )
+                if not http_ok:
+                    healthy = False
+                    failure_kind = http_kind
+                    reason = http_reason
+
+            # 3. Check in-process event-loop lag only when monitoring this backend runtime.
+            # External health_url targets without a PID monitor a separate service process.
+            if (
+                healthy
+                and target.check_event_loop
+                and (
+                    target.pid == self._current_pid
+                    or (target.pid is None and target.health_url is None)
+                )
+            ):
+                async_snap = self._async_profiler.collect_snapshot(
+                    include_completed=False, task_limit=20
+                )
+                recent_spike_lag: float | None = None
+                for blocker in reversed(async_snap.recent_blockers):
+                    # Detect loop stalls observed since the previous probe (or within 5s on first check).
+                    if prev_checked_at is not None:
+                        if blocker.detected_at >= prev_checked_at and blocker.lag_ms >= target.timeout_ms:
+                            recent_spike_lag = blocker.lag_ms
+                            break
+                    elif (checked_at - blocker.detected_at).total_seconds() <= 5.0 and blocker.lag_ms >= target.timeout_ms:
+                        recent_spike_lag = blocker.lag_ms
+                        break
+
+                observed_lag = (
+                    async_snap.current_lag_ms
+                    if async_snap.current_lag_ms >= target.timeout_ms
+                    else recent_spike_lag
+                )
+                if observed_lag is not None:
+                    healthy = False
+                    failure_kind = "event_loop_hang"
+                    reason = (
+                        f"Event-loop scheduling lag ({observed_lag:.1f} ms) "
+                        f"exceeded timeout threshold ({target.timeout_ms} ms)."
+                    )
+
+            latency_ms = round((time.perf_counter() - t0) * 1000.0, 3)
+            target.last_latency_ms = latency_ms
+
+            if healthy:
+                target.consecutive_failures = 0
+                target.last_status = "healthy"
+                target.last_error = None
+                recovered_id = target.active_incident_id
+                if recovered_id is not None:
+                    try:
+                        await asyncio.to_thread(
+                            self._repo.update_incident_status,
+                            recovered_id,
+                            status="recovered",
+                            note=f"Target '{target.name}' recovered ({latency_ms:.1f} ms probe).",
+                        )
+                    except ResourceNotFoundError:
+                        pass
+                    target.active_incident_id = None
+
+                return HealthCheckResult(
+                    target_id=target.id,
+                    checked_at=checked_at,
+                    healthy=True,
+                    process_alive=process_alive,
+                    latency_ms=latency_ms,
+                    failure_kind=None,
+                    reason=reason,
+                    incident_id=recovered_id,
+                    snapshot_captured=False,
+                    snapshot_id=None,
+                )
+
+            # Unhealthy path
+            target.consecutive_failures += 1
+            target.last_error = reason
+            target.last_status = self._map_target_status(failure_kind)
+
+            if target.consecutive_failures < target.failure_threshold:
+                return HealthCheckResult(
+                    target_id=target.id,
+                    checked_at=checked_at,
+                    healthy=False,
+                    process_alive=process_alive,
+                    latency_ms=latency_ms,
+                    failure_kind=failure_kind,
+                    reason=(
+                        f"{reason} (failure {target.consecutive_failures}/{target.failure_threshold})"
+                    ),
+                    incident_id=target.active_incident_id,
+                    snapshot_captured=False,
+                    snapshot_id=None,
+                )
+
+            assert failure_kind is not None
+            incident, snap_captured, snap_id = await self._handle_incident_and_snapshot(
+                target=target,
+                failure_kind=failure_kind,
+                reason=reason,
+                latency_ms=latency_ms,
+                process_alive=process_alive,
+                process_access_denied=process_access_denied,
+            )
+
+            return HealthCheckResult(
+                target_id=target.id,
+                checked_at=checked_at,
+                healthy=False,
+                process_alive=process_alive,
+                latency_ms=latency_ms,
+                failure_kind=failure_kind,
+                reason=reason,
+                incident_id=incident.id,
+                snapshot_captured=snap_captured,
+                snapshot_id=snap_id,
+            )
+
+    @staticmethod
+    def _map_target_status(
+        failure_kind: IncidentFailureKind | None,
+    ) -> Literal["degraded", "crashed", "unresponsive", "network_error"]:
+        if failure_kind == "process_crashed":
+            return "crashed"
+        if failure_kind in ("unresponsive_timeout", "event_loop_hang"):
+            return "unresponsive"
+        if failure_kind == "network_failure":
+            return "network_error"
+        return "degraded"
+
+    @staticmethod
+    def _check_pid_liveness(pid: int) -> tuple[bool, bool, str]:
+        if not psutil.pid_exists(pid):
+            return False, False, f"Process PID {pid} is no longer running (crashed or exited)."
+        try:
+            proc = psutil.Process(pid)
+            status = proc.status()
+            if status == psutil.STATUS_ZOMBIE:
+                return False, False, f"Process PID {pid} entered zombie state."
+            return True, False, ""
+        except psutil.NoSuchProcess:
+            return False, False, f"Process PID {pid} exited before liveness check completed."
+        except psutil.AccessDenied:
+            return True, True, ""
+
+    @staticmethod
+    async def _probe_http_health(
+        health_url: str,
+        *,
+        timeout_ms: int,
+        pid: int | None,
+    ) -> tuple[bool, IncidentFailureKind | None, str]:
+        timeout_sec = max(0.02, timeout_ms / 1000.0)
+        pid_note = f" while process PID {pid} remains alive" if pid is not None else ""
+        try:
+            async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=False) as client:
+                resp = await client.get(health_url)
+            if 200 <= resp.status_code < 400:
+                return True, None, "HTTP health check succeeded."
+            return (
+                False,
+                "unhealthy_status",
+                f"Health endpoint {health_url} returned HTTP {resp.status_code}{pid_note}.",
+            )
+        except httpx.ConnectTimeout:
+            return (
+                False,
+                "network_failure",
+                f"TCP connection to {health_url} timed out after {timeout_ms} ms{pid_note}.",
+            )
+        except httpx.TimeoutException:
+            return (
+                False,
+                "unresponsive_timeout",
+                f"Health check to {health_url} timed out after {timeout_ms} ms{pid_note}.",
+            )
+        except httpx.RequestError as exc:
+            return (
+                False,
+                "network_failure",
+                f"Network error contacting {health_url} ({type(exc).__name__}){pid_note}.",
+            )
+
+    async def _handle_incident_and_snapshot(
+        self,
+        *,
+        target: _WatchTargetState,
+        failure_kind: IncidentFailureKind,
+        reason: str,
+        latency_ms: float,
+        process_alive: bool | None,
+        process_access_denied: bool,
+    ) -> tuple[IncidentResponse, bool, str | None]:
+        # Deduplicate against an already-active incident for this target.
+        if target.active_incident_id is not None:
+            try:
+                existing = await asyncio.to_thread(
+                    self._repo.get_incident, target.active_incident_id
+                )
+                if existing.status in ("detected", "investigating"):
+                    updated = await asyncio.to_thread(
+                        self._repo.record_incident_occurrence,
+                        existing.id,
+                        detection_reason=reason,
+                    )
+                    return updated, False, existing.snapshot_id
+            except ResourceNotFoundError:
+                target.active_incident_id = None
+
+        now_mono = time.monotonic()
+        in_cooldown = (
+            target.last_snapshot_mono > 0.0
+            and (now_mono - target.last_snapshot_mono) < target.cooldown_sec
+        )
+
+        snapshot_id: str | None = None
+        snapshot_captured = False
+        caps_summary: dict[str, Any] = {}
+
+        if not in_cooldown:
+            snapshot_id, caps_summary = await self._capture_diagnostic_snapshot(
+                target=target,
+                failure_kind=failure_kind,
+                reason=reason,
+                latency_ms=latency_ms,
+                process_alive=process_alive,
+                process_access_denied=process_access_denied,
+            )
+            target.last_snapshot_mono = now_mono
+            snapshot_captured = snapshot_id is not None
+        else:
+            caps_summary = {
+                "cooldown_active": True,
+                "cooldown_sec": target.cooldown_sec,
+            }
+
+        severity: Literal["critical", "warning", "info"] = (
+            "critical"
+            if failure_kind in ("unresponsive_timeout", "event_loop_hang", "process_crashed")
+            else "warning"
+        )
+        initial_status: Literal["detected", "investigating"] = (
+            "investigating" if snapshot_captured else "detected"
+        )
+
+        created = await asyncio.to_thread(
+            self._repo.create_incident,
+            target_id=target.id,
+            target_name=target.name,
+            pid=target.pid,
+            health_url=target.health_url,
+            status=initial_status,
+            severity=severity,
+            failure_kind=failure_kind,
+            detection_reason=reason,
+            snapshot_id=snapshot_id,
+            capabilities=caps_summary,
+            details={
+                "probe_latency_ms": latency_ms,
+                "process_alive": process_alive,
+                "cooldown_suppressed_snapshot": in_cooldown,
+                "lifecycle_history": [
+                    {
+                        "status": "detected",
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
+                        "reason": reason,
+                    },
+                    *(
+                        [
+                            {
+                                "status": "investigating",
+                                "timestamp": datetime.now(timezone.utc).isoformat(),
+                                "reason": f"Captured automated diagnostic snapshot {snapshot_id}.",
+                            }
+                        ]
+                        if snapshot_captured
+                        else []
+                    ),
+                ],
+            },
+        )
+        target.active_incident_id = created.id
+        await asyncio.to_thread(
+            self._repo.prune_incidents,
+            max_keep=self._settings.watchdog_max_incidents,
+        )
+        return created, snapshot_captured, snapshot_id
+
+    async def _capture_diagnostic_snapshot(
+        self,
+        *,
+        target: _WatchTargetState,
+        failure_kind: IncidentFailureKind,
+        reason: str,
+        latency_ms: float,
+        process_alive: bool | None,
+        process_access_denied: bool,
+    ) -> tuple[str | None, dict[str, Any]]:
+        target_pid = target.pid if target.pid is not None else self._current_pid
+        is_self = target_pid == self._current_pid
+        caps_report = detect_capabilities()
+        unavailable: dict[str, str] = {}
+        payload: dict[str, Any] = {
+            "incident_context": {
+                "target_id": target.id,
+                "target_name": target.name,
+                "health_url": target.health_url,
+                "failure_kind": failure_kind,
+                "detection_reason": reason,
+                "probe_latency_ms": latency_ms,
+                "timeout_threshold_ms": target.timeout_ms,
+                "process_alive": process_alive,
+                "captured_at": datetime.now(timezone.utc).isoformat(),
+            }
+        }
+
+        if process_alive is False:
+            unavailable["resources"] = (
+                f"Process PID {target_pid} is no longer alive; OS resource collection skipped."
+            )
+            unavailable["threads"] = (
+                f"Process PID {target_pid} crashed/exited; thread dumps unavailable."
+            )
+            unavailable["async"] = (
+                f"Process PID {target_pid} crashed/exited; coroutine states unavailable."
+            )
+        else:
+            try:
+                proc_meta = await asyncio.to_thread(
+                    self._external_pid_profiler.get_process_metadata, target_pid
+                )
+                payload["process_metadata"] = proc_meta.model_dump(mode="json")
+            except (ProcessNotFoundError, ProcessAccessDeniedError) as exc:
+                unavailable["process_metadata"] = exc.message
+
+            try:
+                res_snap = await asyncio.to_thread(self._resource_monitor.collect, target_pid)
+                payload["resources"] = res_snap.model_dump(mode="json")
+            except (ProcessNotFoundError, ProcessAccessDeniedError) as exc:
+                unavailable["resources"] = exc.message
+
+            if is_self:
+                async_snap = self._async_profiler.collect_snapshot(
+                    include_completed=True, task_limit=50
+                )
+                payload["async"] = async_snap.model_dump(mode="json")
+
+                thread_snap = await asyncio.to_thread(
+                    self._thread_profiler.collect_snapshot,
+                    include_dumps=True,
+                    max_frames=self._settings.max_captured_stack_frames,
+                )
+                payload["threads"] = thread_snap.model_dump(mode="json")
+            else:
+                unavailable["async"] = (
+                    "Coroutine states and event-loop lag are only inspectable for the local FastAPI process."
+                )
+                # Attempt external stack sampling only if genuinely supported (e.g. py-spy / 3.15).
+                proc_meta_dict = payload.get("process_metadata")
+                if (
+                    isinstance(proc_meta_dict, dict)
+                    and proc_meta_dict.get("stack_sampling_supported")
+                ):
+                    try:
+                        stack_batch = await self._external_pid_profiler.collect_stack_samples(
+                            target_pid, sample_count=1, interval_ms=50, max_frames=32
+                        )
+                        payload["external_stack_samples"] = stack_batch.model_dump(mode="json")
+                    except Exception as exc:
+                        unavailable["threads"] = str(exc)
+                else:
+                    unavailable["threads"] = (
+                        (proc_meta_dict or {}).get("stack_sampling_reason")
+                        if isinstance(proc_meta_dict, dict)
+                        else None
+                    ) or (
+                        f"External thread stack dumps are unsupported on Python {caps_report.python_version} "
+                        f"without profiling.sampling or py-spy."
+                    )
+
+        if process_access_denied:
+            unavailable["permissions"] = (
+                f"OS denied full inspection permissions for PID {target_pid}."
+            )
+
+        payload["unavailable_capabilities"] = unavailable
+        capabilities_meta = {
+            "is_current_process": is_self,
+            "python_version": caps_report.python_version,
+            "platform_system": caps_report.platform_system,
+            "external_stack_mechanisms": list(caps_report.external_stack_mechanisms),
+            "unavailable_capabilities": unavailable,
+        }
+
+        snap = await asyncio.to_thread(
+            self._repo.create_snapshot,
+            session_id=None,
+            label=f"hang-{target.name[:40]}",
+            snapshot_type="diagnostic_hang",
+            pid=target_pid,
+            metadata=capabilities_meta,
+            payload=payload,
+        )
+        await asyncio.to_thread(
+            self._repo.prune_diagnostic_snapshots,
+            max_keep=self._settings.watchdog_max_diagnostic_snapshots,
+        )
+        return snap.id, capabilities_meta

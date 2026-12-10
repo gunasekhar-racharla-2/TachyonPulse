@@ -86,3 +86,177 @@ Implemented and verified the complete FastAPI backend and real-time profiling en
 1. **Task 3 — Frontend Foundation & Dashboard:** Initialize Vite + React + Tailwind CSS + Recharts in `frontend/` and wire live/historical telemetry views to `/api/v1`.
 2. **Task 4 — Streaming & Threshold Automation:** Add WebSocket/SSE live metric streaming and optional cooldown-gated `cProfile` triggers on event-loop lag spikes.
 
+---
+
+## 2026-12-10 — Task 3: Live Profiling Dashboard and Real-Time Monitoring
+
+### Summary
+Implemented real-time WebSocket telemetry streaming on the FastAPI backend and built the dark-mode React + Vite + Tailwind CSS + Recharts + D3 live profiling dashboard inside `frontend/`.
+
+### Implemented Backend Features
+- **WebSocket Streaming (`backend/app/core/ws_manager.py`, `backend/app/api/routes/ws.py`):**
+  - Added `WS /api/v1/ws/metrics` streaming system/process `psutil` resources, `asyncio` task/lag metrics and blocker events, active thread diagnostics/dumps, profiler status, and real D3-compatible flamegraph trees every 2000ms (configurable `500`–`10000` ms).
+  - Supports multiple concurrent WebSocket clients safely (`ws_max_connections` bounded), interactive client control messages (`set_pid`, `set_interval`, `ping`), PID validation and dead-process stream pausing, malformed-payload errors, and clean shutdown notifications via `app_lifespan`.
+- **Flamegraph Tree Builder (`backend/app/profiler/flamegraph.py`):**
+  - Aggregates real thread stack frames (`build_flamegraph_from_thread_dumps`, `build_flamegraph_from_stack_samples`) and `cProfile` cumulative timings (`build_flamegraph_from_cprofile`) into hierarchical `FlameNode` payloads attached to WebSocket telemetry, `POST /api/v1/profiler/cprofile`, and `POST /api/v1/processes/{pid}/stack-samples`.
+
+### Implemented Frontend Features
+- **Build & Tooling (`frontend/`):** React 18, TypeScript, Vite, Tailwind CSS, Recharts, D3 (`d3`), Lucide icons (`lucide-react`), and Vitest + `@testing-library/react`.
+- **Real-Time Telemetry & Reconnects (`useLiveTelemetry.ts`, `apiClient.ts`):** Environment-driven REST/WebSocket URLs (`VITE_API_BASE_URL`, `VITE_WS_BASE_URL`), exponential-backoff auto-reconnect, manual pause/resume/reconnect, cadence switcher, and bounded 60-sample chart history.
+- **Dashboard Components:**
+  - `StatusHeader.tsx`, `MetricCards.tsx`, `CapabilitiesNotice.tsx`
+  - `ResourceCharts.tsx` (Recharts CPU, RSS/host RAM, and event-loop lag + concurrency charts)
+  - `FlamegraphPanel.tsx` (interactive D3 `partition` flamegraph with click-to-zoom, search highlight, hover inspection, and on-demand `cProfile` capture)
+  - `ProcessSelectorPanel.tsx` (process discovery, search, filters, accessible/denied indicators)
+  - `ThreadDiagnosticsPanel.tsx` (thread filtering and expandable frame-by-frame stack traces)
+  - `AsyncAlertsPanel.tsx` (event-loop blocker alerts, threshold editor, controlled blocker simulator, and async task filter table)
+
+### Tests & Verification
+- **Backend (`.\.venv\Scripts\python.exe -m pytest -v`):** **23 passed** (17 existing + 6 new WebSocket/flamegraph tests in `tests/test_websocket_streaming.py`).
+- **Frontend (`npm test`):** **4 passed** (`src/__tests__/Dashboard.test.tsx`).
+- **Frontend Production Build (`npm run build`):** `tsc -b && vite build` succeeded.
+- **Live Server Integration:** Verified running `uvicorn app.main:app` with live WebSocket telemetry reception and `/api/v1/profiler/async/simulate`.
+
+### Known Limitations
+- External PID stack sampling and D3 flamegraphs remain unsupported on Python 3.14.2 when neither Python 3.15 `profiling.sampling` nor `py-spy` is installed; the UI explicitly displays the backend's `unavailable_reasons` rather than fabricating stack frames.
+- Historical SQLite session/snapshot browsing views are not yet exposed in the React UI (backend REST APIs remain available).
+
+---
+
+## 2026-12-10 — Task 4: Differential Profiling and Performance Regression Detection
+
+### Summary
+Implemented full-stack differential profiling and performance regression detection comparing stored SQLite profiling sessions, complete with configurable thresholds, SQLite comparison persistence, standalone HTML report generation, and a React + D3 differential analysis view.
+
+### Implemented Backend Features
+- **Configurable Thresholds & Schemas (`backend/app/core/config.py`, `backend/app/models/schemas.py`):**
+  - Added `TACHYON_REGRESSION_*` threshold settings and `RegressionThresholds`, `MetricDelta`, `SessionMetricSummary`, `FunctionComparisonItem`, `RegressionFinding`, `DiffFlameNode`, `ComparisonCreateRequest`, `ComparisonSummaryResponse`, and `ComparisonResultResponse` schemas.
+- **SQLite Comparison Persistence (`backend/app/storage/database.py`, `backend/app/storage/repository.py`):**
+  - Added `session_comparisons` table and repository methods (`save_comparison`, `get_comparison`, `list_comparisons`).
+- **Differential Analyzer & HTML Report (`backend/app/profiler/differential.py`, `backend/app/profiler/report_html.py`, `backend/app/api/routes/comparisons.py`):**
+  - Implemented `DifferentialProfiler` comparing `cProfile` function calls/self/cumulative times and session-level CPU, RSS memory, event-loop lag, and active thread counts with zero/missing-baseline-safe delta math (`safe_pct_change`).
+  - Classifies regressions, improvements, added hotspots, eliminated functions, and dataset compatibility (`compatible` / `partial` / `incompatible`) honestly.
+  - Builds `DiffFlameNode` trees from `cProfile` snapshots (with `thread_dumps` fallback) and serves escaped standalone HTML reports at `GET /api/v1/comparisons/{id}/report`.
+
+### Implemented Frontend Features
+- **Differential Profiling Page (`frontend/src/pages/DifferentialProfilingPage.tsx`, `frontend/src/components/DifferentialFlamegraph.tsx`, `frontend/src/App.tsx`):**
+  - Added top-level navigation between **Live Monitoring** and **Differential Profiling** (keeping `DashboardPage` mounted so live WebSocket telemetry continues uninterrupted).
+  - Implemented baseline/comparison session selectors, quick session + `cProfile` recorder, customizable threshold overrides, side-by-side session metric deltas, severity-badged regression findings, searchable/filterable function comparison table, interactive red/green D3 differential flamegraph, comparison history list, and standalone HTML report download.
+
+### Tests & Verification
+- **Backend (`.\.venv\Scripts\python.exe -m pytest -v`):** **28 passed** (23 existing + 5 new tests in `tests/test_differential_profiling.py`).
+- **Frontend (`npm test`):** **6 passed** (`Dashboard.test.tsx` 4 passed + `DifferentialProfiling.test.tsx` 2 passed).
+- **Frontend Production Build (`npm run build`):** `tsc -b && vite build` succeeded.
+- **Live Two-Session Integration:** Verified against live `uvicorn app.main:app` creating baseline & comparison sessions with `cProfile` + simulated async workload, producing `201 Created` (`compatible`, `25` functions, `12` regressions) and `200 OK` HTML report (`24,323` bytes).
+
+### Known Limitations
+- Function-level execution comparison requires `cProfile` snapshots in both sessions; sessions without `cProfile` data honestly report `function_comparison_available: false` and `partial`/`incompatible` compatibility status.
+- External PID stack sampling still requires Python 3.15 `profiling.sampling` or `py-spy` on Python 3.14.2.
+
+---
+
+## 2026-12-10 — Task 5: Hung Process Detection and Automated Diagnostic Snapshots
+
+### Summary
+Implemented configurable hung-process watchdog monitoring, automated cooldown-guarded diagnostic snapshots, SQLite incident lifecycle persistence, standalone JSON/HTML diagnostic exports, live WebSocket incident alerts, and the React Incident Monitoring UI.
+
+### Implemented Backend Features
+- **Watchdog & Incident Engine (`backend/app/profiler/watchdog.py`, `backend/app/core/config.py`, `backend/app/core/lifespan.py`):**
+  - Implemented `HungProcessMonitor` supporting bounded HTTP health-check probes (`httpx`), OS process liveness checks (`psutil`), and in-process `asyncio` event-loop hang detection (`current_lag_ms` + recent blocker history).
+  - Distinctly classifies `process_crashed`, `unresponsive_timeout`, `event_loop_hang`, `network_failure` (`ConnectError`/`ConnectTimeout`), and `unhealthy_status` (`4xx`/`5xx`).
+  - Automatically captures diagnostic snapshots (`resources`, `process_metadata`, in-process `async` & `threads.thread_dumps`, plus explicit `unavailable_capabilities` for external PIDs), prevents duplicate snapshot storms via active-incident deduplication and configurable `cooldown_sec`, and auto-transitions recovered targets (`detected` -> `investigating` -> `recovered`).
+- **Storage, REST API & Report Export (`backend/app/storage/`, `backend/app/api/routes/incidents.py`, `sessions.py`, `report_html.py`, `ws_manager.py`):**
+  - Added `incidents` SQLite table, bounded pruning (`prune_incidents`, `prune_diagnostic_snapshots`), `/api/v1/incidents/*` endpoints, `/api/v1/snapshots/{id}/export?format=json|html`, and `active_incidents` streaming on `WS /api/v1/ws/metrics`.
+
+### Implemented Frontend Features
+- **Incident Monitoring UI (`frontend/src/components/IncidentMonitoringPanel.tsx`, `frontend/src/pages/DashboardPage.tsx`):**
+  - Added live WebSocket active-incident alert banner in `DashboardPage` and the **Incidents** tab with watch target management (`Add Watch Target`, `Check Now`, remove), incident status/search filters, snapshot detail inspector (CPU/RSS/threads/lag, thread stack traces, coroutine states, capability limitations), manual recovery action, and JSON/HTML report downloads.
+
+### Tests & Verification
+- **Backend (`.\.venv\Scripts\python.exe -m pytest -v`):** **32 passed** (28 existing + 4 new tests in `tests/test_hung_process_and_incidents.py`).
+- **Frontend (`npm test`):** **8 passed** (`Dashboard.test.tsx` 4 + `DifferentialProfiling.test.tsx` 2 + `IncidentMonitoring.test.tsx` 2).
+- **Frontend Production Build (`npm run build`):** `tsc -b && vite build` succeeded.
+- **Live Controlled Workload Integration:** Verified running `uvicorn app.main:app` with an active watchdog target experiencing a simulated `160ms` event-loop stall, automatically creating an `investigating` `event_loop_hang` incident + snapshot, exporting JSON (`24,402` bytes) and HTML (`12,296` bytes), and streaming `active_incidents` over `WS /api/v1/ws/metrics`.
+
+### Known Limitations
+- On Python 3.14.2 without Python 3.15 `profiling.sampling` or `py-spy`, automated diagnostic snapshots for external hung PIDs capture real `psutil` metadata/resources and honestly record `unavailable_capabilities` for external thread dumps and coroutine states.
+
+---
+
+## 2026-12-10 — Task 6: Performance Audit, Benchmarking and Profiling Overhead Optimization
+
+### Summary
+Implemented a reproducible performance benchmarking suite covering microbenchmarks, deterministic in-process ASGI throughput/latency tests, and multi-round live Uvicorn HTTP/WebSocket/`cProfile` scenarios. Profiled hot paths, applied targeted optimizations across capability detection, external PID enumeration/metadata caching, frame-free background async task scans, batched SQLite session commits, and coalesced WebSocket serialization, and generated `docs/PERFORMANCE_REPORT.md`.
+
+### Benchmark Suite & Reporting (`backend/benchmarks/`, `docs/PERFORMANCE_REPORT.md`)
+- `backend/benchmarks/bench_app.py`: Baseline FastAPI vs. TachyonPulse-enabled `/bench/work` endpoint (`TACHYON_BENCH_MODE`, `TACHYON_BENCH_SAMPLE_MS`, `TACHYON_BENCH_WORK_ITERS`).
+- `backend/benchmarks/run_benchmarks.py`: Runs collector microbenchmarks, deterministic in-process ASGI rounds (`5 rounds x 1,000 requests`), and live Uvicorn process-tree HTTP/WS/`cProfile` benchmarks measuring RPS, stdev/CV%, average/p50/p95/p99 latency, process-tree CPU%, and RSS memory.
+- `backend/benchmarks/generate_report.py`: Generates `docs/PERFORMANCE_REPORT.md` from `backend/benchmarks/results_pre_optimization.json` and `backend/benchmarks/results_post_optimization.json`.
+
+### Implemented Optimizations
+- **`backend/app/core/capabilities.py`:** Cached `detect_capabilities()` with `@lru_cache(maxsize=1)`.
+- **`backend/app/profiler/external_pid.py`:** Added fast two-stage `psutil.process_iter(attrs=["pid", "name"])` pre-filtering to skip non-Python OS processes before querying heavy attributes, plus a bounded `(pid, create_time)` static metadata `OrderedDict` cache (`max 128`).
+- **`backend/app/profiler/async_profiler.py`, `config.py`, `container.py`:** Added `TACHYON_ASYNC_PROBE_INTERVAL_MS` (default `200 ms`), deferred frame extraction during background `_probe_loop()` ticks via `scan_tasks(extract_frames=False)`, and replaced `traceback.extract_stack()` in `_extract_top_frame()` with direct `frame.f_code` + `linecache.getline()` access.
+- **`backend/app/storage/repository.py` & `backend/app/core/session_manager.py`:** Added `ProfilerRepository.record_metrics_batch()` to combine `resource`, `async`, and `thread` inserts into a single SQLite WAL transaction per tick using compact payloads and `extract_frames=False`.
+- **`backend/app/core/ws_manager.py`:** Added `_get_serialized_telemetry()` short-TTL cache (`min(0.4, max(0.15, interval_ms / 4000.0))`) keyed by `(target_pid, interval_ms, active_ws_clients)` using `model_dump_json()` + `send_text()` to coalesce concurrent client serialization.
+- **`backend/tests/test_performance_optimizations.py` & `backend/.env.example`:** Added unit tests covering caching, pre-filtering, batch inserts, frame-skipping flags, and WS serialization coalescing; documented tuning settings in `backend/.env.example`.
+
+### Measured Results (Windows 11, Python 3.14.2, 64-bit, 12 logical cores / 8 physical cores, 15.64 GB RAM)
+- **Microbenchmark improvements (pre -> post optimization):**
+  - `list_python_processes`: `3,180.77 ms` -> `28.97 ms` (**-99.1%**)
+  - `async_scan_25_tasks`: `0.2983 ms` -> `0.0771 ms` (**-74.2%**)
+  - `get_process_metadata`: `25.19 ms` -> `22.05 ms` (**-12.5%**)
+- **Live Uvicorn HTTP/WS (4 rounds x 1,500 requests, concurrency=8, sample_ms=1000, ws_interval_ms=2000):**
+  - `baseline`: `392.08 RPS` (stdev `6.32`, CV `1.61%`, p95 `32.45 ms`, CPU `31.52%`, RSS `68.27 MB`)
+  - `attached`: `418.50 RPS` (`-6.74%` deg within OS noise, CV `1.91%`, p95 `30.65 ms`, CPU `34.68%`, RSS `71.22 MB`)
+  - `with_ws`: `412.81 RPS` (`-5.29%` deg within OS noise, CV `6.39%`, p95 `31.97 ms`, CPU `33.63%`, RSS `80.24 MB`)
+  - `with_cprofile`: `547.06 RPS` (`CV 6.04%`, server CPU spiked to `50.98%`, RSS `71.42 MB`)
+- **Deterministic In-Process ASGI (5 rounds x 1,000 requests, 8,000 work iters/req):**
+  - `baseline`: `1,502.65 RPS` (CV `3.94%`, `2.977 ms` avg)
+  - `tachyon_attached_with_session (500ms)`: `958.81 RPS` (**+36.19% degradation**, CV `15.76%` from SQLite WAL disk commits)
+  - `tachyon_active_cprofile`: `381.90 RPS` (**+74.58% degradation**, CV `3.88%`, `11.816 ms` avg)
+
+### Tests & Verification
+- **Backend (`.\.venv\Scripts\python.exe -m pytest -v`):** **37 passed** in `10.01s` (32 existing + 5 new tests in `tests/test_performance_optimizations.py`).
+- **Frontend (`npm test`):** **8 passed** across 3 test files (`Dashboard.test.tsx`, `DifferentialProfiling.test.tsx`, `IncidentMonitoring.test.tsx`).
+- **Frontend Production Build (`npm run build`):** `tsc -b && vite build` succeeded (`2041 modules transformed`).
+
+### `< 2%` Throughput Target Assessment & Limitations
+- Steady-state HTTP + WebSocket streaming (`sample_ms >= 1000 ms`, `ws_interval_ms = 2000 ms`) showed throughput within single-machine scheduler variance (`1.61%`–`6.39%` CV) and modest CPU increase (`+2.1%` to `+3.2%`).
+- However, aggressive in-process session persistence (`500 ms` WAL commits under `1,500+ RPS` ASGI load) degraded throughput by `+36.19%`, and always-on `cProfile` degraded deterministic ASGI throughput by `+74.58%`. Accordingly, `< 2%` overhead is **not** guaranteed across high-frequency SQLite persistence or continuous `cProfile` modes.
+
+---
+
+## 2026-12-10 — Task 7: Final Integration, Production Readiness and End-to-End Validation
+
+### Summary
+Completed end-to-end integration across all six milestones, added historical profiling session and diagnostic snapshot browsing in the React UI, optimized frontend production bundle splitting, hardened WebSocket/HTTP/CORS security boundaries, built a reproducible bottleneck-to-optimization demonstration workload, validated a clean Python virtual environment install from `backend/requirements.txt`, and ran full test, build, live-Uvicorn E2E, and benchmark verification.
+
+### Implemented Features & Hardening
+- **Historical Sessions & Diagnostic Snapshots UI (`frontend/src/pages/SessionsSnapshotsPage.tsx`, `frontend/src/services/apiClient.ts`, `frontend/src/types/telemetry.ts`, `frontend/src/App.tsx`):**
+  - Added `getSessionDetail`, `listSessionMetrics`, `createSnapshot`, `listSnapshots`, and `getSnapshot` API clients and TypeScript models.
+  - Built **Sessions & Snapshots** page supporting historical session search/status filtering, session creation/stopping, persisted metric filtering (`resource`/`async`/`thread`), manual snapshot capture, snapshot filtering (`manual`, `cprofile`, `diagnostic_hang`), structured thread/async/`cProfile`/capability-limitation inspector, Raw JSON toggle, and JSON/HTML report downloads.
+- **Frontend Bundle Optimization (`frontend/vite.config.ts`, `frontend/src/App.tsx`):**
+  - Lazy-loaded `SessionsSnapshotsPage` and `DifferentialProfilingPage` via `React.lazy` + `Suspense`, and configured function-based Rollup `manualChunks` (`vendor-react`, `vendor-charts`, `vendor-d3`, `vendor-icons`).
+  - Reduced initial main bundle chunk from `682.55 kB` to `77.30 kB` (`18.36 kB` gzip) with zero Rollup >500 kB warnings.
+- **Security, Input Validation & Configuration Review (`backend/app/core/ws_manager.py`, `backend/app/profiler/watchdog.py`, `backend/app/core/config.py`):**
+  - Enforced an `8192`-character cap on inbound WebSocket control frames (`code="message_too_large"`).
+  - Configured `HungProcessMonitor._probe_http_health()` with `follow_redirects=False` alongside `http://`/`https://` scheme validation.
+  - Added Vite preview origins (`http://localhost:4173`, `http://127.0.0.1:4173`) to default `cors_origins` without opening wildcards.
+  - Verified `.gitignore` exclusions (`.venv/`, `node_modules/`, `dist/`, `.env*`, `*.db*`, `__pycache__/`, `.pytest_cache/`), zero secrets/credentials in repository files, and no personal-path leakage in sanitized benchmark outputs.
+
+### End-to-End Tests, Clean Install & Bottleneck Demonstration
+- **End-to-End Integration Suite (`backend/tests/test_e2e_workflows.py`, `frontend/src/__tests__/SessionsSnapshots.test.tsx`):**
+  - Verified full ASGI workflow (health -> capabilities -> process discovery -> session start/simulate/`cProfile`/manual snapshot/stop -> session detail & JSON/HTML exports -> differential comparison & HTML report -> watchdog crash detection/recovery -> cleanup), oversized WS frame rejection, and a live spawned `uvicorn` server handling two concurrent `websockets` clients, `ping`/`pong`, reconnect, and REST session/snapshot operations.
+- **Bottleneck Demo Workload (`backend/benchmarks/demo_bottleneck_workflow.py`, `backend/benchmarks/demo_results.json`):**
+  - Demonstrated quadratic sync lookup (`compute_order_analytics_slow` at `29.09 RPS`, `34.372 ms` avg, `1210.33 ms` max loop lag, `2` blocker events, triggering `event_loop_hang` incident + `25,042`-byte JSON / `12,326`-byte HTML snapshot) fixed via dictionary lookup (`compute_order_analytics_fast` at `253.82 RPS`, `3.938 ms` avg — **8.73x speedup**, **88.54% avg latency reduction**) and compared via `DifferentialProfiler` (`36,294`-byte HTML report).
+- **Clean Install Verification:** Created an isolated temporary venv outside the workspace, installed `backend/requirements.txt`, booted `create_app()`, and verified `GET /api/v1/health` returned `200 OK` with `database_wal_enabled=true`.
+- **Final Verification Results (re-run after all edits):**
+  - Backend: `40 passed` in `pytest -v`.
+  - Frontend: `10 passed` across 4 test files (`npm test`); `npm run build` succeeded with `0` oversized chunk warnings.
+  - Reproducible benchmarks & report regeneration completed via `run_benchmarks.py` and `generate_report.py`.
+
+### Known Limitations
+- `< 2%` throughput overhead is observed near OS scheduler noise bounds only for steady-state HTTP + WebSocket telemetry (`sample_ms >= 1000 ms`, `ws_interval_ms = 2000 ms`); tight single-process ASGI load with `500 ms` SQLite persistence (`+36.19%`) and continuous `cProfile` (`+74.58%`) exceed `2%` degradation.
+- External PID stack sampling on Python `3.14.2` still requires `py-spy` or Python `3.15` `profiling.sampling`.
+

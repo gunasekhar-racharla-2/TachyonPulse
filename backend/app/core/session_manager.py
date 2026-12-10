@@ -172,39 +172,60 @@ class SessionManager:
             )
             return False
 
-        await asyncio.to_thread(
-            self._repo.record_metric,
-            session_id=session_id,
-            metric_type="resource",
-            recorded_at=res_snap.captured_at,
-            cpu_percent=res_snap.process.cpu_percent,
-            memory_rss_bytes=res_snap.process.memory_rss_bytes,
-            active_threads=res_snap.process.num_threads,
-            payload=res_snap.model_dump(mode="json"),
-        )
+        batch: list[dict[str, object]] = [
+            {
+                "metric_type": "resource",
+                "recorded_at": res_snap.captured_at,
+                "cpu_percent": res_snap.process.cpu_percent,
+                "memory_rss_bytes": res_snap.process.memory_rss_bytes,
+                "active_threads": res_snap.process.num_threads,
+                "payload": {
+                    "system_cpu_percent": res_snap.system.cpu_percent,
+                    "system_memory_percent": res_snap.system.memory_percent,
+                    "process_memory_percent": res_snap.process.memory_percent,
+                    "uptime_seconds": res_snap.process.uptime_seconds,
+                },
+            }
+        ]
 
         if target_pid == self._current_pid:
             async_snap = self._async_profiler.collect_snapshot(
-                include_completed=False, task_limit=30
+                include_completed=False,
+                task_limit=10,
+                extract_frames=False,
             )
-            await asyncio.to_thread(
-                self._repo.record_metric,
-                session_id=session_id,
-                metric_type="async",
-                recorded_at=async_snap.captured_at,
-                event_loop_lag_ms=async_snap.current_lag_ms,
-                active_async_tasks=async_snap.active_task_count,
-                payload=async_snap.model_dump(mode="json"),
+            batch.append(
+                {
+                    "metric_type": "async",
+                    "recorded_at": async_snap.captured_at,
+                    "event_loop_lag_ms": async_snap.current_lag_ms,
+                    "active_async_tasks": async_snap.active_task_count,
+                    "payload": {
+                        "max_lag_ms": async_snap.max_lag_ms,
+                        "avg_lag_ms": async_snap.avg_lag_ms,
+                        "lag_threshold_ms": async_snap.lag_threshold_ms,
+                        "blocker_events_count": async_snap.blocker_events_count,
+                        "failed_tasks_count": async_snap.failed_tasks_count,
+                    },
+                }
             )
 
             thread_snap = self._thread_profiler.collect_snapshot(include_dumps=False)
-            await asyncio.to_thread(
-                self._repo.record_metric,
-                session_id=session_id,
-                metric_type="thread",
-                recorded_at=thread_snap.captured_at,
-                active_threads=thread_snap.active_thread_count,
-                payload=thread_snap.model_dump(mode="json"),
+            batch.append(
+                {
+                    "metric_type": "thread",
+                    "recorded_at": thread_snap.captured_at,
+                    "active_threads": thread_snap.active_thread_count,
+                    "payload": {
+                        "total_threads_seen": thread_snap.total_threads_seen,
+                        "terminated_threads_seen": thread_snap.terminated_threads_seen,
+                    },
+                }
             )
 
+        await asyncio.to_thread(
+            self._repo.record_metrics_batch,
+            session_id=session_id,
+            items=batch,
+        )
         return True

@@ -1,0 +1,142 @@
+{
+  "generated_at": "2026-12-10T11:11:50.282567+00:00",
+  "requests_per_stage": 35,
+  "baseline_slow": {
+    "workload": {
+      "requests": 35,
+      "wall_sec": 1.2508,
+      "rps": 27.98,
+      "avg_ms": 35.736,
+      "p95_ms": 46.878
+    },
+    "cprofile_total_calls": 255009,
+    "top_hotspot": {
+      "function_name": "_run_once",
+      "filename": "<HOME>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\asyncio\\base_events.py",
+      "lineno": 1966,
+      "primitive_calls": 31,
+      "total_calls": 32,
+      "total_time_sec": 0.001244,
+      "cumulative_time_sec": 1.616176
+    },
+    "observed_max_lag_ms": 1221.113,
+    "blocker_events_count": 6
+  },
+  "diagnostics": {
+    "watchdog_failure_kind": "event_loop_hang",
+    "incident_id": "ee8b0ebb89bd47c1ae7ef7fed95f67f0",
+    "snapshot_id": "dc41af6eea1346ceb3ac7f9ebdf63eb3",
+    "snapshot_export_json_bytes": 17149,
+    "snapshot_export_html_bytes": 8636,
+    "recovery_healthy": false
+  },
+  "optimized_fast": {
+    "workload": {
+      "requests": 35,
+      "wall_sec": 0.1112,
+      "rps": 314.84,
+      "avg_ms": 3.175,
+      "p95_ms": 6.172
+    },
+    "cprofile_total_calls": 251865,
+    "observed_max_lag_ms": 1221.113
+  },
+  "comparison": {
+    "overall_status": "regressed",
+    "compatibility_status": "compatible",
+    "improvement_count": 31,
+    "regression_count": 3,
+    "top_findings": [
+      {
+        "id": "fn-added-_poll-762",
+        "category": "cpu_hotspot",
+        "severity": "critical",
+        "title": "New CPU Hotspot: _poll",
+        "description": "Function _poll (windows_events.py:762) appeared in comparison with 136.53 ms cumulative time (13 calls).",
+        "subject": "_poll (windows_events.py:762)",
+        "baseline_value": 0.0,
+        "comparison_value": 136.526,
+        "absolute_change": 136.526,
+        "percent_change": null,
+        "unit": "ms",
+        "supporting_measurements": {
+          "filename": "<HOME>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\asyncio\\windows_events.py",
+          "lineno": 762,
+          "comparison_calls": 13,
+          "comparison_self_time_ms": 0.31
+        }
+      },
+      {
+        "id": "fn-added-select-444",
+        "category": "cpu_hotspot",
+        "severity": "critical",
+        "title": "New CPU Hotspot: select",
+        "description": "Function select (windows_events.py:444) appeared in comparison with 136.60 ms cumulative time (13 calls).",
+        "subject": "select (windows_events.py:444)",
+        "baseline_value": 0.0,
+        "comparison_value": 136.596,
+        "absolute_change": 136.596,
+        "percent_change": null,
+        "unit": "ms",
+        "supporting_measurements": {
+          "filename": "<HOME>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\asyncio\\windows_events.py",
+          "lineno": 444,
+          "comparison_calls": 13,
+          "comparison_self_time_ms": 0.069
+        }
+      },
+      {
+        "id": "fn-added-<built-in method _overlapped.GetQueuedCompletionStatus>-0",
+        "category": "cpu_hotspot",
+        "severity": "critical",
+        "title": "New CPU Hotspot: <built-in method _overlapped.GetQueuedCompletionStatus>",
+        "description": "Function <built-in method _overlapped.GetQueuedCompletionStatus> (~:0) appeared in comparison with 135.19 ms cumulative time (14 calls).",
+        "subject": "<built-in method _overlapped.GetQueuedCompletionStatus> (~:0)",
+        "baseline_value": 0.0,
+        "comparison_value": 135.194,
+        "absolute_change": 135.194,
+        "percent_change": null,
+        "unit": "ms",
+        "supporting_measurements": {
+          "filename": "~",
+          "lineno": 0,
+          "comparison_calls": 14,
+          "comparison_self_time_ms": 135.194
+        }
+      },
+      {
+        "id": "sess-event-loop-lag",
+        "category": "event_loop_lag",
+        "severity": "improvement",
+        "title": "Event-Loop Lag Improved",
+        "description": "Max event-loop lag dropped from 1221.11 ms to 119.07 ms (-1102.05 ms).",
+        "subject": "Max Event-Loop Lag",
+        "baseline_value": 1221.113,
+        "comparison_value": 119.066,
+        "absolute_change": -1102.047,
+        "percent_change": -90.25,
+        "unit": "ms",
+        "supporting_measurements": {}
+      },
+      {
+        "id": "fn-improved-_run_once-1966",
+        "category": "execution_time",
+        "severity": "improvement",
+        "title": "Execution Time Improved: _run_once",
+        "description": "_run_once (base_events.py:1966) cumulative time decreased from 1616.18 ms to 260.16 ms (-1356.02 ms, -83.9%).",
+        "subject": "_run_once (base_events.py:1966)",
+        "baseline_value": 1616.176,
+        "comparison_value": 260.161,
+        "absolute_change": -1356.015,
+        "percent_change": -83.9,
+        "unit": "ms",
+        "supporting_measurements": {}
+      }
+    ],
+    "html_report_bytes": 36284
+  },
+  "measured_gain": {
+    "throughput_speedup_x": 11.25,
+    "avg_latency_reduction_pct": 91.12
+  }
+}

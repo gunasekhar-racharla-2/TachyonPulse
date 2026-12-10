@@ -9,6 +9,7 @@ import shutil
 import sqlite3
 import sys
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 
@@ -61,6 +62,7 @@ def _module_exists(module_name: str) -> bool:
         return False
 
 
+@lru_cache(maxsize=1)
 def detect_capabilities() -> CapabilityReport:
     """Probe available Python, OS, and profiling mechanisms without assuming support."""
     psutil_available = _module_exists("psutil")

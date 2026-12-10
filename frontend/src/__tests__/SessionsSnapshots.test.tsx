@@ -1,0 +1,276 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { SessionsSnapshotsPage } from "../pages/SessionsSnapshotsPage";
+import type {
+  SessionDetailResponse,
+  SessionResponse,
+  SnapshotResponse,
+} from "../types/telemetry";
+
+const sampleSessions: SessionResponse[] = [
+  {
+    id: "sess-hist-1",
+    name: "checkout-baseline",
+    target_pid: 4242,
+    status: "stopped",
+    sample_interval_ms: 500,
+    created_at: "2026-12-10T10:00:00Z",
+    stopped_at: "2026-12-10T10:02:00Z",
+    notes: "Baseline capture",
+    metrics_count: 6,
+    snapshots_count: 1,
+  },
+  {
+    id: "sess-active-2",
+    name: "live-worker-profile",
+    target_pid: 4242,
+    status: "active",
+    sample_interval_ms: 1000,
+    created_at: "2026-12-10T10:05:00Z",
+    stopped_at: null,
+    notes: null,
+    metrics_count: 3,
+    snapshots_count: 0,
+  },
+];
+
+const sampleSnapshots: SnapshotResponse[] = [
+  {
+    id: "snap-diag-1",
+    session_id: "sess-hist-1",
+    label: "hang-checkout-worker",
+    snapshot_type: "diagnostic_hang",
+    created_at: "2026-12-10T10:01:30Z",
+    pid: 4242,
+    metadata: { captured_sections: ["resources", "async", "threads"] },
+    payload: {
+      resources: {
+        process: { pid: 4242, cpu_percent: 44.5, memory_rss_bytes: 96 * 1024 * 1024 },
+      },
+      async: { current_lag_ms: 145.2, active_task_count: 4 },
+      threads: {
+        thread_dumps: [
+          {
+            ident: 101,
+            name: "MainThread",
+            frames: [
+              { filename: "/app/orders.py", lineno: 88, function: "slow_lookup", code_line: "pass" },
+            ],
+          },
+        ],
+      },
+      unavailable_capabilities: {
+        external_stack: "External stack trace unavailable without py-spy.",
+      },
+    },
+  },
+];
+
+const sampleDetail: SessionDetailResponse = {
+  session: sampleSessions[0],
+  recent_metrics: [
+    {
+      id: 1,
+      session_id: "sess-hist-1",
+      recorded_at: "2026-12-10T10:00:10Z",
+      metric_type: "resource",
+      cpu_percent: 19.4,
+      memory_rss_bytes: 72 * 1024 * 1024,
+      event_loop_lag_ms: null,
+      active_async_tasks: null,
+      active_threads: 5,
+      payload: {},
+    },
+    {
+      id: 2,
+      session_id: "sess-hist-1",
+      recorded_at: "2026-12-10T10:00:11Z",
+      metric_type: "async",
+      cpu_percent: null,
+      memory_rss_bytes: null,
+      event_loop_lag_ms: 14.5,
+      active_async_tasks: 3,
+      active_threads: null,
+      payload: {},
+    },
+  ],
+  snapshots: [sampleSnapshots[0]],
+};
+
+class NoopWebSocket {
+  static OPEN = 1;
+  readyState = NoopWebSocket.OPEN;
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onclose: ((ev: { code: number; wasClean: boolean }) => void) | null = null;
+  onerror: (() => void) | null = null;
+  send = vi.fn();
+  close = vi.fn();
+}
+
+describe("Sessions & Snapshots Browsing Page", () => {
+  beforeEach(() => {
+    vi.stubGlobal("WebSocket", NoopWebSocket);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("browses historical sessions, inspects metrics, captures snapshots, and views diagnostics", async () => {
+    let sessionsState = [...sampleSessions];
+    let snapshotsState = [...sampleSnapshots];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/api/v1/sessions/sess-hist-1?metrics_limit=100&snapshots_limit=25")) {
+        return new Response(JSON.stringify(sampleDetail), { status: 200 });
+      }
+      if (url.includes("/api/v1/sessions?") && method === "GET") {
+        return new Response(JSON.stringify(sessionsState), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/sessions") && method === "POST") {
+        const created: SessionResponse = {
+          id: "sess-new-3",
+          name: "new-audit-run",
+          target_pid: 4242,
+          status: "active",
+          sample_interval_ms: 1000,
+          created_at: "2026-12-10T10:08:00Z",
+          stopped_at: null,
+          notes: null,
+          metrics_count: 0,
+          snapshots_count: 0,
+        };
+        sessionsState = [created, ...sessionsState];
+        return new Response(JSON.stringify(created), { status: 201 });
+      }
+      if (url.endsWith("/api/v1/sessions/sess-new-3?metrics_limit=100&snapshots_limit=25")) {
+        return new Response(
+          JSON.stringify({ session: sessionsState[0], recent_metrics: [], snapshots: [] }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/api/v1/sessions/sess-active-2/stop") && method === "POST") {
+        sessionsState = sessionsState.map((s) =>
+          s.id === "sess-active-2" ? { ...s, status: "stopped", stopped_at: "2026-12-10T10:07:00Z" } : s,
+        );
+        return new Response(JSON.stringify(sessionsState.find((s) => s.id === "sess-active-2")), {
+          status: 200,
+        });
+      }
+      if (url.includes("/api/v1/snapshots?") && method === "GET") {
+        return new Response(JSON.stringify(snapshotsState), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/snapshots/snap-diag-1")) {
+        return new Response(JSON.stringify(sampleSnapshots[0]), { status: 200 });
+      }
+      if (url.endsWith("/api/v1/snapshots") && method === "POST") {
+        const createdSnap: SnapshotResponse = {
+          id: "snap-manual-2",
+          session_id: "sess-hist-1",
+          label: "after-fix-check",
+          snapshot_type: "manual",
+          created_at: "2026-12-10T10:09:00Z",
+          pid: 4242,
+          metadata: {},
+          payload: {},
+        };
+        snapshotsState = [createdSnap, ...snapshotsState];
+        return new Response(JSON.stringify(createdSnap), { status: 201 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<SessionsSnapshotsPage />);
+
+    await waitFor(() => {
+      expect(screen.getByText("checkout-baseline")).toBeInTheDocument();
+      expect(screen.getByText("hang-checkout-worker")).toBeInTheDocument();
+    });
+
+    // Select a historical session to load metrics & attached snapshots
+    fireEvent.click(screen.getByText("checkout-baseline"));
+    await waitFor(() => {
+      expect(screen.getByText("19.4%")).toBeInTheDocument();
+      expect(screen.getByText("14.50")).toBeInTheDocument();
+    });
+
+    // Stop the active session
+    fireEvent.click(screen.getByRole("button", { name: /^Stop$/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Stopped session/i)).toBeInTheDocument();
+    });
+
+    // Select a snapshot and verify diagnostic details, limitations & export links
+    fireEvent.click(screen.getByText("hang-checkout-worker"));
+    await waitFor(() => {
+      expect(screen.getByText(/slow_lookup/i)).toBeInTheDocument();
+      expect(screen.getByText(/External stack trace unavailable without py-spy/i)).toBeInTheDocument();
+    });
+
+    const jsonLink = screen.getByRole("link", { name: /Export JSON/i });
+    const htmlLink = screen.getByRole("link", { name: /Export HTML/i });
+    expect(jsonLink.getAttribute("href")).toContain("/api/v1/snapshots/snap-diag-1/export?format=json");
+    expect(htmlLink.getAttribute("href")).toContain("/api/v1/snapshots/snap-diag-1/export?format=html");
+
+    // Capture manual snapshot
+    fireEvent.change(screen.getByLabelText(/Manual snapshot label/i), {
+      target: { value: "after-fix-check" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Capture Snapshot/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Captured snapshot "after-fix-check"/i)).toBeInTheDocument();
+    });
+  });
+
+  it("navigates to Sessions & Snapshots from the top navbar in App", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/v1/capabilities")) {
+        return new Response(
+          JSON.stringify({
+            python_version: "3.14.2",
+            python_implementation: "CPython",
+            platform_system: "Windows",
+            platform_release: "11",
+            architecture: "AMD64",
+            pid: 4242,
+            sqlite_version: "3.50.4",
+            psutil_available: true,
+            sys_monitoring_available: true,
+            sys_current_frames_available: true,
+            sys_remote_exec_available: true,
+            tachyon_sampling_available: false,
+            py_spy_available: false,
+            py_spy_path: null,
+            external_stack_mechanisms: [],
+            limitations: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/v1/sessions")) {
+        return new Response(JSON.stringify(sampleSessions), { status: 200 });
+      }
+      if (url.includes("/api/v1/snapshots")) {
+        return new Response(JSON.stringify(sampleSnapshots), { status: 200 });
+      }
+      return new Response(JSON.stringify([]), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /Sessions & Snapshots/i }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /Profiling Sessions & Diagnostic Snapshots/i }),
+      ).toBeInTheDocument();
+    });
+  });
+});

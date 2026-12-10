@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
 from app.api.dependencies import get_container
 from app.core.container import AppContainer
@@ -17,6 +17,7 @@ from app.models.schemas import (
     SnapshotCreateRequest,
     SnapshotResponse,
 )
+from app.profiler.report_html import render_diagnostic_snapshot_html_report
 
 router = APIRouter(tags=["sessions"])
 
@@ -119,12 +120,14 @@ async def create_snapshot(
 @router.get("/snapshots", response_model=list[SnapshotResponse], summary="List persisted snapshots")
 async def list_snapshots(
     session_id: str | None = Query(default=None),
+    snapshot_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     container: AppContainer = Depends(get_container),
 ) -> list[SnapshotResponse]:
     return await asyncio.to_thread(
         container.repository.list_snapshots,
         session_id=session_id,
+        snapshot_type=snapshot_type,
         limit=limit,
     )
 
@@ -139,3 +142,31 @@ async def get_snapshot(
     container: AppContainer = Depends(get_container),
 ) -> SnapshotResponse:
     return await asyncio.to_thread(container.repository.get_snapshot, snapshot_id)
+
+
+@router.get(
+    "/snapshots/{snapshot_id}/export",
+    summary="Export diagnostic snapshot as downloadable JSON or standalone HTML",
+)
+async def export_snapshot(
+    snapshot_id: str,
+    format: Literal["json", "html"] = Query(default="json"),
+    container: AppContainer = Depends(get_container),
+) -> Response:
+    snapshot = await asyncio.to_thread(container.repository.get_snapshot, snapshot_id)
+    if format == "html":
+        html_body = render_diagnostic_snapshot_html_report(snapshot)
+        return Response(
+            content=html_body,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="tachyonpulse-snapshot-{snapshot_id[:12]}.html"'
+            },
+        )
+    return Response(
+        content=snapshot.model_dump_json(indent=2),
+        media_type="application/json; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="tachyonpulse-snapshot-{snapshot_id[:12]}.json"'
+        },
+    )

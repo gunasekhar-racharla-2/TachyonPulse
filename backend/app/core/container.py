@@ -7,12 +7,15 @@ from dataclasses import dataclass
 
 from app.core.config import Settings
 from app.core.session_manager import SessionManager
+from app.core.ws_manager import LiveStreamManager
 from app.profiler.async_profiler import AsyncProfiler
 from app.profiler.cprofile_runner import CProfileRunner
+from app.profiler.differential import DifferentialProfiler
 from app.profiler.external_pid import ExternalPidProfiler
 from app.profiler.resource_monitor import ResourceMonitor
 from app.profiler.simulator import AsyncWorkloadSimulator
 from app.profiler.thread_profiler import ThreadProfiler
+from app.profiler.watchdog import HungProcessMonitor
 from app.storage.database import SQLiteDatabase
 from app.storage.repository import ProfilerRepository
 
@@ -31,7 +34,10 @@ class AppContainer:
     workload_simulator: AsyncWorkloadSimulator
     thread_profiler: ThreadProfiler
     cprofile_runner: CProfileRunner
+    differential_profiler: DifferentialProfiler
     session_manager: SessionManager
+    ws_manager: LiveStreamManager
+    watchdog: HungProcessMonitor
 
 
 def build_container(settings: Settings) -> AppContainer:
@@ -44,13 +50,14 @@ def build_container(settings: Settings) -> AppContainer:
     resource_monitor = ResourceMonitor()
     external_pid_profiler = ExternalPidProfiler()
     async_profiler = AsyncProfiler(
-        probe_interval_ms=min(200, settings.default_sample_interval_ms),
+        probe_interval_ms=min(settings.async_probe_interval_ms, settings.default_sample_interval_ms),
         lag_threshold_ms=settings.event_loop_lag_threshold_ms,
         max_samples=settings.max_in_memory_samples,
     )
     workload_simulator = AsyncWorkloadSimulator(async_profiler)
     thread_profiler = ThreadProfiler(max_tracked_threads=settings.max_in_memory_samples)
     cprofile_runner = CProfileRunner(max_duration_sec=settings.cprofile_max_duration_sec)
+    differential_profiler = DifferentialProfiler(repository=repository, settings=settings)
     session_manager = SessionManager(
         repository=repository,
         resource_monitor=resource_monitor,
@@ -58,9 +65,28 @@ def build_container(settings: Settings) -> AppContainer:
         thread_profiler=thread_profiler,
         external_pid_profiler=external_pid_profiler,
     )
+    started_monotonic = time.monotonic()
+    watchdog = HungProcessMonitor(
+        settings=settings,
+        repository=repository,
+        resource_monitor=resource_monitor,
+        async_profiler=async_profiler,
+        thread_profiler=thread_profiler,
+        external_pid_profiler=external_pid_profiler,
+    )
+    ws_manager = LiveStreamManager(
+        settings=settings,
+        started_monotonic=started_monotonic,
+        database=database,
+        repository=repository,
+        resource_monitor=resource_monitor,
+        external_pid_profiler=external_pid_profiler,
+        async_profiler=async_profiler,
+        thread_profiler=thread_profiler,
+    )
     return AppContainer(
         settings=settings,
-        started_monotonic=time.monotonic(),
+        started_monotonic=started_monotonic,
         database=database,
         repository=repository,
         resource_monitor=resource_monitor,
@@ -69,5 +95,8 @@ def build_container(settings: Settings) -> AppContainer:
         workload_simulator=workload_simulator,
         thread_profiler=thread_profiler,
         cprofile_runner=cprofile_runner,
+        differential_profiler=differential_profiler,
         session_manager=session_manager,
+        ws_manager=ws_manager,
+        watchdog=watchdog,
     )

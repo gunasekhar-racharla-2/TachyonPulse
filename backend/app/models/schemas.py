@@ -125,6 +125,7 @@ class StackSampleBatch(BaseModel):
     interval_ms: int
     total_duration_ms: float
     samples: list[StackSampleSnapshot]
+    flamegraph: FlameNode | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -346,3 +347,296 @@ class CProfileRunResponse(BaseModel):
     total_calls: int
     top_functions: list[CProfileRecord]
     snapshot_id: str | None = None
+    flamegraph: FlameNode | None = None
+
+
+# ---------------------------------------------------------------------------
+# Flamegraph & WebSocket Live Streaming
+# ---------------------------------------------------------------------------
+
+
+class FlameNode(BaseModel):
+    name: str
+    value: float
+    filename: str | None = None
+    lineno: int | None = None
+    code_line: str | None = None
+    self_value: float = 0.0
+    children: list[FlameNode] = Field(default_factory=list)
+
+
+FlameNode.model_rebuild()
+
+
+class ProfilerStatusSummary(BaseModel):
+    async_profiler_running: bool
+    database_connected: bool
+    database_wal_enabled: bool
+    uptime_seconds: float
+    active_ws_clients: int
+    stream_interval_ms: int
+
+
+class WsControlMessage(BaseModel):
+    action: Literal["set_pid", "set_interval", "ping"]
+    pid: int | None = Field(default=None, ge=1)
+    interval_ms: int | None = Field(default=None, ge=500, le=10000)
+
+
+class WsTelemetryMessage(BaseModel):
+    type: Literal["telemetry"] = "telemetry"
+    timestamp: datetime
+    target_pid: int
+    is_current_process: bool
+    profiler_status: ProfilerStatusSummary
+    process_metadata: ProcessMetadata
+    resources: ResourceMetricsSnapshot
+    async_metrics: AsyncMetricsSnapshot | None = None
+    thread_metrics: ThreadMetricsSnapshot | None = None
+    flamegraph: FlameNode | None = None
+    unavailable_reasons: dict[str, str] = Field(default_factory=dict)
+    active_incidents: list[IncidentResponse] = Field(default_factory=list)
+
+
+class WsErrorMessage(BaseModel):
+    type: Literal["error", "shutdown"] = "error"
+    timestamp: datetime
+    code: str
+    message: str
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Differential Profiling & Regression Detection
+# ---------------------------------------------------------------------------
+
+
+class RegressionThresholds(BaseModel):
+    exec_time_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
+    exec_time_pct_critical: float = Field(default=40.0, ge=1.0, le=1000.0)
+    min_time_delta_ms: float = Field(default=1.0, ge=0.0, le=10000.0)
+    call_count_pct_warning: float = Field(default=25.0, ge=1.0, le=1000.0)
+    call_count_pct_critical: float = Field(default=75.0, ge=1.0, le=1000.0)
+    cpu_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
+    cpu_pct_critical: float = Field(default=35.0, ge=1.0, le=1000.0)
+    memory_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
+    memory_pct_critical: float = Field(default=35.0, ge=1.0, le=1000.0)
+    lag_ms_warning: float = Field(default=15.0, ge=0.5, le=10000.0)
+    lag_ms_critical: float = Field(default=40.0, ge=1.0, le=10000.0)
+
+
+class MetricDelta(BaseModel):
+    metric_name: str
+    unit: str
+    baseline_value: float | None = None
+    comparison_value: float | None = None
+    absolute_change: float | None = None
+    percent_change: float | None = None
+    status: Literal["regressed", "improved", "unchanged", "unavailable"]
+    severity: Literal["critical", "warning", "info", "improvement"]
+
+
+class SessionMetricSummary(BaseModel):
+    session_id: str
+    session_name: str
+    status: Literal["active", "stopped"]
+    target_pid: int
+    resource_samples: int
+    async_samples: int
+    thread_samples: int
+    cprofile_snapshots: int
+    manual_snapshots: int
+    avg_cpu_percent: float | None = None
+    max_cpu_percent: float | None = None
+    avg_memory_rss_bytes: float | None = None
+    max_memory_rss_bytes: int | None = None
+    avg_event_loop_lag_ms: float | None = None
+    max_event_loop_lag_ms: float | None = None
+    avg_active_threads: float | None = None
+    total_cprofile_time_ms: float | None = None
+    total_cprofile_calls: int | None = None
+
+
+class FunctionComparisonItem(BaseModel):
+    function_name: str
+    filename: str
+    lineno: int
+    baseline_calls: int | None = None
+    comparison_calls: int | None = None
+    calls_delta: int | None = None
+    calls_pct_change: float | None = None
+    baseline_self_time_ms: float | None = None
+    comparison_self_time_ms: float | None = None
+    self_time_delta_ms: float | None = None
+    self_time_pct_change: float | None = None
+    baseline_cumulative_time_ms: float | None = None
+    comparison_cumulative_time_ms: float | None = None
+    cumulative_time_delta_ms: float | None = None
+    cumulative_time_pct_change: float | None = None
+    status: Literal["regressed", "improved", "unchanged", "added", "removed"]
+    severity: Literal["critical", "warning", "info", "improvement"]
+
+
+class RegressionFinding(BaseModel):
+    id: str
+    category: Literal[
+        "execution_time",
+        "cpu_hotspot",
+        "call_count",
+        "memory",
+        "event_loop_lag",
+        "dataset_compatibility",
+    ]
+    severity: Literal["critical", "warning", "info", "improvement"]
+    title: str
+    description: str
+    subject: str
+    baseline_value: float | None = None
+    comparison_value: float | None = None
+    absolute_change: float | None = None
+    percent_change: float | None = None
+    unit: str | None = None
+    supporting_measurements: dict[str, Any] = Field(default_factory=dict)
+
+
+class DiffFlameNode(BaseModel):
+    name: str
+    value: float
+    baseline_value: float
+    comparison_value: float
+    delta_value: float
+    pct_change: float | None = None
+    self_baseline_value: float = 0.0
+    self_comparison_value: float = 0.0
+    self_delta_value: float = 0.0
+    diff_status: Literal["regressed", "improved", "unchanged", "added", "removed"]
+    filename: str | None = None
+    lineno: int | None = None
+    code_line: str | None = None
+    children: list[DiffFlameNode] = Field(default_factory=list)
+
+
+DiffFlameNode.model_rebuild()
+
+
+class ComparisonCreateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=160)
+    baseline_session_id: str = Field(..., min_length=1, max_length=64)
+    comparison_session_id: str = Field(..., min_length=1, max_length=64)
+    thresholds: RegressionThresholds | None = None
+
+
+class ComparisonSummaryResponse(BaseModel):
+    id: str
+    name: str
+    baseline_session_id: str
+    comparison_session_id: str
+    created_at: datetime
+    compatibility_status: Literal["compatible", "partial", "incompatible"]
+    overall_status: Literal["regressed", "improved", "unchanged", "insufficient_data"]
+    regression_count: int
+    improvement_count: int
+
+
+class ComparisonResultResponse(ComparisonSummaryResponse):
+    thresholds_used: RegressionThresholds
+    function_comparison_available: bool
+    flamegraph_source: Literal["cprofile", "thread_dumps", "unavailable"]
+    compatibility_warnings: list[str] = Field(default_factory=list)
+    baseline_summary: SessionMetricSummary
+    comparison_summary: SessionMetricSummary
+    session_metric_deltas: list[MetricDelta] = Field(default_factory=list)
+    function_comparisons: list[FunctionComparisonItem] = Field(default_factory=list)
+    findings: list[RegressionFinding] = Field(default_factory=list)
+    differential_flamegraph: DiffFlameNode | None = None
+
+
+# ---------------------------------------------------------------------------
+# Hung Process Detection, Watch Targets & Automated Diagnostic Incidents
+# ---------------------------------------------------------------------------
+
+
+IncidentStatus = Literal["detected", "investigating", "recovered"]
+IncidentFailureKind = Literal[
+    "unresponsive_timeout",
+    "event_loop_hang",
+    "process_crashed",
+    "network_failure",
+    "unhealthy_status",
+]
+
+
+class WatchTargetCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
+    pid: int | None = Field(default=None, ge=1)
+    health_url: str | None = Field(default=None, max_length=500)
+    check_interval_ms: int = Field(default=2000, ge=100, le=60000)
+    timeout_ms: int = Field(default=1000, ge=25, le=30000)
+    cooldown_sec: float = Field(default=30.0, ge=0.5, le=3600.0)
+    failure_threshold: int = Field(default=1, ge=1, le=20)
+    check_event_loop: bool = True
+    enabled: bool = True
+
+
+class WatchTargetResponse(BaseModel):
+    id: str
+    name: str
+    pid: int | None = None
+    health_url: str | None = None
+    check_interval_ms: int
+    timeout_ms: int
+    cooldown_sec: float
+    failure_threshold: int
+    check_event_loop: bool
+    enabled: bool
+    consecutive_failures: int = 0
+    last_checked_at: datetime | None = None
+    last_status: Literal["healthy", "degraded", "crashed", "unresponsive", "network_error", "pending"] = "pending"
+    last_latency_ms: float | None = None
+    last_error: str | None = None
+    active_incident_id: str | None = None
+
+
+class HealthCheckResult(BaseModel):
+    target_id: str
+    checked_at: datetime
+    healthy: bool
+    process_alive: bool | None = None
+    latency_ms: float
+    failure_kind: IncidentFailureKind | None = None
+    reason: str
+    incident_id: str | None = None
+    snapshot_captured: bool = False
+    snapshot_id: str | None = None
+
+
+class IncidentResponse(BaseModel):
+    id: str
+    target_id: str
+    target_name: str
+    pid: int | None = None
+    health_url: str | None = None
+    status: IncidentStatus
+    severity: Literal["critical", "warning", "info"]
+    failure_kind: IncidentFailureKind
+    detection_reason: str
+    detected_at: datetime
+    last_seen_at: datetime
+    recovered_at: datetime | None = None
+    occurrence_count: int = 1
+    snapshot_id: str | None = None
+    capabilities: dict[str, Any] = Field(default_factory=dict)
+    details: dict[str, Any] = Field(default_factory=dict)
+
+
+class IncidentDetailResponse(BaseModel):
+    incident: IncidentResponse
+    snapshot: SnapshotResponse | None = None
+
+
+class IncidentStatusUpdateRequest(BaseModel):
+    status: IncidentStatus
+    note: str | None = Field(default=None, max_length=500)
+
+
+WsTelemetryMessage.model_rebuild()

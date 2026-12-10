@@ -1,0 +1,161 @@
+{
+  "sample_app_pid": 13536,
+  "sample_app_port": 18060,
+  "sample_app_slow_avg_ms": 24.75,
+  "incident_check": {
+    "target_id": "b8d7a0f28403",
+    "checked_at": "2026-12-10T11:48:30.365001Z",
+    "healthy": false,
+    "process_alive": true,
+    "latency_ms": 7.923,
+    "failure_kind": "event_loop_hang",
+    "reason": "Event-loop scheduling lag (258.4 ms) exceeded timeout threshold (40 ms).",
+    "incident_id": "94673b7babec4535bc79350e31055c14",
+    "snapshot_captured": true,
+    "snapshot_id": "0909dd1344374dcc9f5c5b86a564181b"
+  },
+  "sample_app_fast_avg_ms": 1.98,
+  "recovered_incident_status": "recovered",
+  "quantified_bottleneck": {
+    "generated_at": "2026-12-10T11:48:41.318664+00:00",
+    "requests_per_stage": 35,
+    "baseline_slow": {
+      "workload": {
+        "requests": 35,
+        "wall_sec": 1.2044,
+        "rps": 29.06,
+        "avg_ms": 34.41,
+        "p95_ms": 42.71
+      },
+      "cprofile_total_calls": 255297,
+      "top_hotspot": {
+        "function_name": "_run_once",
+        "filename": "<HOME>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\asyncio\\base_events.py",
+        "lineno": 1966,
+        "primitive_calls": 34,
+        "total_calls": 35,
+        "total_time_sec": 0.00063,
+        "cumulative_time_sec": 1.606288
+      },
+      "observed_max_lag_ms": 1206.544,
+      "blocker_events_count": 2
+    },
+    "diagnostics": {
+      "watchdog_failure_kind": "event_loop_hang",
+      "incident_id": "b93c7402c7474b4fb09f60a8bed8d311",
+      "snapshot_id": "d817cefd9e33405a9879cc6b369702c7",
+      "snapshot_export_json_bytes": 14543,
+      "snapshot_export_html_bytes": 7938,
+      "recovery_healthy": false
+    },
+    "optimized_fast": {
+      "workload": {
+        "requests": 35,
+        "wall_sec": 0.1132,
+        "rps": 309.25,
+        "avg_ms": 3.232,
+        "p95_ms": 6.06
+      },
+      "cprofile_total_calls": 251889,
+      "observed_max_lag_ms": 1206.544
+    },
+    "comparison": {
+      "overall_status": "regressed",
+      "compatibility_status": "compatible",
+      "improvement_count": 31,
+      "regression_count": 3,
+      "top_findings": [
+        {
+          "id": "fn-added-select-444",
+          "category": "cpu_hotspot",
+          "severity": "critical",
+          "title": "New CPU Hotspot: select",
+          "description": "Function select (windows_events.py:444) appeared in comparison with 129.70 ms cumulative time (16 calls).",
+          "subject": "select (windows_events.py:444)",
+          "baseline_value": 0.0,
+          "comparison_value": 129.7,
+          "absolute_change": 129.7,
+          "percent_change": null,
+          "unit": "ms",
+          "supporting_measurements": {
+            "filename": "<HOME>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\asyncio\\windows_events.py",
+            "lineno": 444,
+            "comparison_calls": 16,
+            "comparison_self_time_ms": 0.047
+          }
+        },
+        {
+          "id": "fn-added-<built-in method _overlapped.GetQueuedCompletionStatus>-0",
+          "category": "cpu_hotspot",
+          "severity": "critical",
+          "title": "New CPU Hotspot: <built-in method _overlapped.GetQueuedCompletionStatus>",
+          "description": "Function <built-in method _overlapped.GetQueuedCompletionStatus> (~:0) appeared in comparison with 123.84 ms cumulative time (17 calls).",
+          "subject": "<built-in method _overlapped.GetQueuedCompletionStatus> (~:0)",
+          "baseline_value": 0.0,
+          "comparison_value": 123.836,
+          "absolute_change": 123.836,
+          "percent_change": null,
+          "unit": "ms",
+          "supporting_measurements": {
+            "filename": "~",
+            "lineno": 0,
+            "comparison_calls": 17,
+            "comparison_self_time_ms": 123.836
+          }
+        },
+        {
+          "id": "fn-added-_poll-762",
+          "category": "cpu_hotspot",
+          "severity": "critical",
+          "title": "New CPU Hotspot: _poll",
+          "description": "Function _poll (windows_events.py:762) appeared in comparison with 129.65 ms cumulative time (16 calls).",
+          "subject": "_poll (windows_events.py:762)",
+          "baseline_value": 0.0,
+          "comparison_value": 129.654,
+          "absolute_change": 129.654,
+          "percent_change": null,
+          "unit": "ms",
+          "supporting_measurements": {
+            "filename": "<HOME>\\AppData\\Local\\Programs\\Python\\Python314\\Lib\\asyncio\\windows_events.py",
+            "lineno": 762,
+            "comparison_calls": 16,
+            "comparison_self_time_ms": 0.181
+          }
+        },
+        {
+          "id": "sess-event-loop-lag",
+          "category": "event_loop_lag",
+          "severity": "improvement",
+          "title": "Event-Loop Lag Improved",
+          "description": "Max event-loop lag dropped from 1206.54 ms to 101.47 ms (-1105.07 ms).",
+          "subject": "Max Event-Loop Lag",
+          "baseline_value": 1206.544,
+          "comparison_value": 101.47,
+          "absolute_change": -1105.074,
+          "percent_change": -91.59,
+          "unit": "ms",
+          "supporting_measurements": {}
+        },
+        {
+          "id": "fn-improved-__call__-679",
+          "category": "execution_time",
+          "severity": "improvement",
+          "title": "Execution Time Improved: __call__",
+          "description": "__call__ (routing.py:679) cumulative time decreased from 1165.05 ms to 72.09 ms (-1092.96 ms, -93.8%).",
+          "subject": "__call__ (routing.py:679)",
+          "baseline_value": 1165.053,
+          "comparison_value": 72.092,
+          "absolute_change": -1092.961,
+          "percent_change": -93.81,
+          "unit": "ms",
+          "supporting_measurements": {}
+        }
+      ],
+      "html_report_bytes": 36281
+    },
+    "measured_gain": {
+      "throughput_speedup_x": 10.64,
+      "avg_latency_reduction_pct": 90.61
+    }
+  }
+}

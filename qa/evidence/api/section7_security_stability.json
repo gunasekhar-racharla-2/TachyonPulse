@@ -1,0 +1,20 @@
+{
+  "stability": {
+    "rss_start_mb": 73.96,
+    "rss_end_mb": 84.01,
+    "rss_growth_mb": 10.05,
+    "health_after": {
+      "status": "ok",
+      "service": "TachyonPulse",
+      "version": "0.2.0",
+      "environment": "development",
+      "uptime_seconds": 3.426,
+      "database_connected": true,
+      "database_wal_enabled": true,
+      "async_profiler_running": true,
+      "timestamp": "2026-12-10T11:44:24.780202Z"
+    },
+    "stack_sample_wall_ms": 128.28,
+    "stack_duration_ms": 85.714
+  }
+}
