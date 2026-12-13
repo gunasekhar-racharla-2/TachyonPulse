@@ -260,3 +260,31 @@ Completed end-to-end integration across all six milestones, added historical pro
 - `< 2%` throughput overhead is observed near OS scheduler noise bounds only for steady-state HTTP + WebSocket telemetry (`sample_ms >= 1000 ms`, `ws_interval_ms = 2000 ms`); tight single-process ASGI load with `500 ms` SQLite persistence (`+36.19%`) and continuous `cProfile` (`+74.58%`) exceed `2%` degradation.
 - External PID stack sampling on Python `3.14.2` still requires `py-spy` or Python `3.15` `profiling.sampling`.
 
+---
+
+## 2026-12-13 — Phase 8: Product Maturity & Customer Readiness
+
+### Summary
+Completed full 14-area product audit (`docs/PRODUCT_AUDIT.md`) and prioritized improvement roadmap (`docs/PRODUCT_IMPROVEMENT_PLAN.md`), then implemented and verified all approved **P0 (Critical Reliability)**, **P1 (Customer Readiness)**, and **P2 (Developer Polish)** batches while keeping all Git changes unstaged and preserving existing Task 1–7 QA evidence verbatim.
+
+### Implemented Batches & Defects Fixed
+- **Batch 1 — P0 Critical Reliability:**
+  - **SQLite Watchdog Target Persistence (`database.py`, `repository.py`, `watchdog.py`, `lifespan.py`, `incidents.py`):** Added migration-safe `watch_targets` SQLite table (`idx_watch_targets_enabled_created`), upsert/list/delete CRUD in `ProfilerRepository`, startup restoration & stale-incident reconciliation in `HungProcessMonitor.restore_targets()`, and graceful handling of corrupt rows or dead PIDs.
+  - **Input Boundary & Memory Hygiene (`schemas.py`, `exceptions.py`, `resource_monitor.py`):** Added Pydantic `@field_validator(..., mode="before")` whitespace trimming and non-blank rejection (`422`) on session, snapshot, comparison, and watch-target names/labels/URLs; fixed a pre-existing `TypeError` inside `handle_validation_error` (`exceptions.py`) by encoding `exc.errors()` via `jsonable_encoder(...)`; replaced unbounded `ResourceMonitor._primed_pids` `set[int]` with a thread-safe `OrderedDict` LRU cache (`max 512`, retaining current PID).
+  - **Process Discovery Hierarchy & External CPU Warmup (`schemas.py`, `external_pid.py`, `resource_monitor.py`, `ProcessSelectorPanel.tsx`, `MetricCards.tsx`):** Added `ppid` to `ProcessSummary`; cached per-PID `psutil.Process` handles across polls (fixing a bug where uncached `psutil.Process(pid)` objects reset internal CPU baselines to `0.0%` on every external sample); added `cpu_warmup` indicator on `ProcessResourceSnapshot` rendered as a `"Warming up"` badge on initial external polls; added `LAUNCHER` / `WORKER` hierarchy hints for Windows `.venv` launcher pairs.
+- **Batch 2 — P1 Customer Readiness:**
+  - Added dismissible interactive `OnboardingBanner.tsx` explaining In-Process vs. External PID modes with workflow jump links and `localStorage` persistence.
+  - Added `SessionDetailResponse.summary` (reusing shared `summarize_session_from_storage()`), standalone `GET /api/v1/sessions/{session_id}/export?format=json|html` (`render_session_html_report()`), and **Session Performance Summary** KPI cards + export buttons in `SessionsSnapshotsPage.tsx`.
+  - Enriched `AsyncBlockerEvent.suspected_tasks` with coroutine names (`coro_name @ file:line`) and added root-cause attribution (`cpu_self_time`, `call_amplification`, `downstream_wait`) to `RegressionFinding` descriptions and `supporting_measurements`.
+  - Added one-click **Compare** handoff from `SessionsSnapshotsPage.tsx` -> `DifferentialProfilingPage.tsx`, Watchdog **Quick-Pick Python Process** dropdown in `IncidentMonitoringPanel.tsx`, configured API/WS URL hints in offline error banners, `"SANDBOX TEST TOOL"` labeling on `Simulate Loop Blocker` (and raised simulator `blocking_duration_ms` from `150` to `280` so simulated blockers deterministically cross `200 ms` default probe ticks), and chart continuity (`switchingToPid`) during PID switching in `useLiveTelemetry.ts` / `ResourceCharts.tsx`.
+- **Batch 3 — P2 Developer Polish:**
+  - Added active-vs-idle stack classification sorting (`active stack` ahead of `idle wait`) and one-click **Copy Stack** in `ThreadDiagnosticsPanel.tsx`.
+  - Added optional `?view=` URL query synchronization (`live | sessions | differential`) preserving active view across browser reloads (`OBS-01`) in `App.tsx`, inline `cProfile` tracing overhead disclosure in `FlamegraphPanel.tsx`, one-command PowerShell launcher `scripts/start_dev.ps1`, and reverse-proxy Nginx/Caddy `wss://` production deployment documentation.
+
+### Final Verification Results (Post-Final Edit)
+- **Backend (`pytest backend\tests -v`):** **46 passed, 1 warning in 15.89s** (`6` new Phase 8 tests added cleanly atop the `40` existing tests).
+- **Frontend (`npm test -- --run`):** **15 passed across 4 test files in 16.02s** (`5` new Phase 8 Vitest checks atop the `10` existing tests).
+- **Frontend Production Build (`npm run build`):** `tsc -b && vite build` succeeded in `5.45s` (`2044 modules transformed`, main chunk `89.44 kB` / `21.54 kB` gzip).
+- **Live Restart & Browser E2E Verification:** Verified real SQLite persistence across two separate spawned Uvicorn processes (`verify_phase8_live.py`), and verified live Playwright Chromium E2E workflows, `?view=sessions` reload persistence, downloadable HTML session export rendering, mobile `390x844` zero-overflow layout, and `0` console/page/HTTP errors (`verify_phase8_browser.py` + `8` screenshots under `docs/phase8_evidence/screenshots/`).
+- **Phase 8 Overhead Benchmarks (`run_benchmarks.py --label phase8-post --rounds 3 --requests 900`):** Deterministic ASGI `1000 ms` sampling averaged `679.44 RPS` (CV `9.52%`) vs. `641.12 RPS` baseline (CV `18.04%`), a `+5.98%` positive throughput difference (`-5.98%` algebraic degradation within scheduling noise); active `cProfile` caused `+59.53%` throughput degradation (`259.49 RPS`). Multi-round live Uvicorn `with_ws` averaged `270.87 RPS` (`-16.44%` computed degradation within Windows scheduling noise; server CPU `36.21%` vs. `34.54%`, RSS `80.19 MB`). Universal `< 2%` overhead is **not** claimed when active tracing or high-frequency persistence is enabled.
+

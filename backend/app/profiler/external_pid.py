@@ -54,9 +54,26 @@ class ExternalPidProfiler:
 
     def __init__(self) -> None:
         self._current_pid = os.getpid()
+        self._cache_lock = threading.Lock()
         self._static_meta_cache: OrderedDict[
             tuple[int, float], tuple[int | None, str | None, list[str], str | None, str | None]
         ] = OrderedDict()
+        self._proc_cpu_cache: OrderedDict[int, tuple[psutil.Process, float]] = OrderedDict()
+
+    def _reuse_cached_process(self, proc: psutil.Process, create_time: float) -> psutil.Process:
+        """Reuse cached psutil.Process instance per PID/create_time so CPU deltas stay meaningful."""
+        with self._cache_lock:
+            cached = self._proc_cpu_cache.get(proc.pid)
+            if cached is not None:
+                cached_proc, cached_ct = cached
+                if abs(cached_ct - create_time) < 1e-3:
+                    self._proc_cpu_cache.move_to_end(proc.pid)
+                    return cached_proc
+            self._proc_cpu_cache[proc.pid] = (proc, create_time)
+            self._proc_cpu_cache.move_to_end(proc.pid)
+            while len(self._proc_cpu_cache) > 256:
+                self._proc_cpu_cache.popitem(last=False)
+            return proc
 
     def validate_pid(self, pid: int) -> psutil.Process:
         """Validate PID format, existence, and basic OS inspectability."""
@@ -145,15 +162,18 @@ class ExternalPidProfiler:
                     status = str(proc.status())
                     username = self._safe_call(proc.username)
                     create_time = float(proc.create_time())
+                    ppid = self._safe_call(proc.ppid)
                     num_threads = int(proc.num_threads())
                     mem_info = proc.memory_info()
-                    cpu_pct = round(float(proc.cpu_percent(interval=None)), 2)
+                    cpu_proc = self._reuse_cached_process(proc, create_time)
+                    cpu_pct = round(float(cpu_proc.cpu_percent(interval=None)), 2)
 
                 rss = int(mem_info.rss) if mem_info is not None else None
                 cmd_preview = " ".join(cmdline)[:200] if cmdline else None
                 results.append(
                     ProcessSummary(
                         pid=pid,
+                        ppid=ppid,
                         name=resolved_name,
                         status=status,
                         is_current_process=(pid == self._current_pid),
@@ -198,24 +218,28 @@ class ExternalPidProfiler:
                 status = str(proc.status())
                 create_time = float(proc.create_time())
                 num_threads = int(proc.num_threads())
-                cpu_percent = float(proc.cpu_percent(interval=None))
+                cpu_proc = self._reuse_cached_process(proc, create_time)
+                cpu_percent = float(cpu_proc.cpu_percent(interval=None))
                 mem_info = proc.memory_info()
                 mem_percent = float(proc.memory_percent())
 
                 cache_key = (pid, create_time)
-                cached = self._static_meta_cache.get(cache_key)
+                with self._cache_lock:
+                    cached = self._static_meta_cache.get(cache_key)
+                    if cached is not None:
+                        self._static_meta_cache.move_to_end(cache_key)
                 if cached is not None:
                     ppid, exe, cmdline, cwd, username = cached
-                    self._static_meta_cache.move_to_end(cache_key)
                 else:
                     ppid = proc.ppid()
                     exe = self._safe_call(proc.exe)
                     cmdline = self._safe_call(proc.cmdline) or []
                     cwd = self._safe_call(proc.cwd)
                     username = self._safe_call(proc.username)
-                    self._static_meta_cache[cache_key] = (ppid, exe, cmdline, cwd, username)
-                    if len(self._static_meta_cache) > 128:
-                        self._static_meta_cache.popitem(last=False)
+                    with self._cache_lock:
+                        self._static_meta_cache[cache_key] = (ppid, exe, cmdline, cwd, username)
+                        if len(self._static_meta_cache) > 128:
+                            self._static_meta_cache.popitem(last=False)
         except psutil.NoSuchProcess as exc:
             raise ProcessNotFoundError(
                 f"Process with PID {pid} terminated during metadata capture.",

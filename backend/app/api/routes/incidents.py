@@ -42,7 +42,7 @@ async def create_watch_target(
     request: WatchTargetCreateRequest,
     container: AppContainer = Depends(get_container),
 ) -> WatchTargetResponse:
-    return container.watchdog.register_target(request)
+    return await asyncio.to_thread(container.watchdog.register_target, request)
 
 
 @router.delete(
@@ -54,7 +54,7 @@ async def delete_watch_target(
     target_id: str,
     container: AppContainer = Depends(get_container),
 ) -> None:
-    container.watchdog.remove_target(target_id)
+    await asyncio.to_thread(container.watchdog.remove_target, target_id)
 
 
 @router.post(

@@ -158,6 +158,40 @@ def _summarize_session(
     )
 
 
+def summarize_session_from_storage(
+    session: SessionResponse,
+    metrics: list[MetricRecord],
+    snapshots: list[SnapshotResponse],
+) -> SessionMetricSummary:
+    """Compute an aggregate performance summary for a single persisted session."""
+    _, cprofile_time_ms, cprofile_calls = _extract_cprofile_functions(snapshots)
+    return _summarize_session(session, metrics, snapshots, cprofile_time_ms, cprofile_calls)
+
+
+def _classify_regression_cause(
+    *,
+    self_delta_ms: float | None,
+    cum_delta_ms: float | None,
+    calls_pct: float | None,
+) -> tuple[str, str]:
+    self_d = self_delta_ms or 0.0
+    cum_d = cum_delta_ms or 0.0
+    if cum_d > 0 and (self_d / cum_d) >= 0.6:
+        return (
+            "cpu_self_time",
+            "Likely cause: Direct CPU self-time computation bottleneck inside this function.",
+        )
+    if calls_pct is not None and calls_pct >= 25.0:
+        return (
+            "call_amplification",
+            f"Likely cause: Call-count amplification (invocations increased +{calls_pct:.1f}%).",
+        )
+    return (
+        "downstream_wait",
+        "Likely cause: Downstream callee latency, blocking sleep, or synchronous wait (cumulative time grew much more than self time).",
+    )
+
+
 def _merge_flame_nodes(
     base_node: FlameNode | None,
     comp_node: FlameNode | None,
@@ -811,6 +845,11 @@ class DifferentialProfiler:
                         if (c_cum or 0.0) >= thresholds.min_time_delta_ms * 10
                         else "warning"
                     )
+                    cause_key, cause_text = _classify_regression_cause(
+                        self_delta_ms=c_self,
+                        cum_delta_ms=c_cum,
+                        calls_pct=None,
+                    )
                     findings.append(
                         RegressionFinding(
                             id=f"fn-added-{func_name}-{lineno}",
@@ -819,7 +858,8 @@ class DifferentialProfiler:
                             title=f"New CPU Hotspot: {func_name}",
                             description=(
                                 f"Function {func_name} ({_short_file(filename)}:{lineno}) appeared in "
-                                f"comparison with {c_cum:.2f} ms cumulative time ({c_calls} calls)."
+                                f"comparison with {c_cum:.2f} ms cumulative time ({c_calls} calls). "
+                                f"{cause_text}"
                             ),
                             subject=f"{func_name} ({_short_file(filename)}:{lineno})",
                             baseline_value=0.0,
@@ -832,6 +872,7 @@ class DifferentialProfiler:
                                 "lineno": lineno,
                                 "comparison_calls": c_calls,
                                 "comparison_self_time_ms": c_self,
+                                "likely_cause": cause_key,
                             },
                         )
                     )
@@ -884,6 +925,11 @@ class DifferentialProfiler:
                         cum_pct is not None and cum_pct >= thresholds.exec_time_pct_critical
                     ) or (b_cum == 0.0 and (c_cum or 0.0) >= thresholds.min_time_delta_ms * 5)
                     severity = "critical" if is_crit else "warning"
+                    cause_key, cause_text = _classify_regression_cause(
+                        self_delta_ms=self_delta,
+                        cum_delta_ms=cum_delta,
+                        calls_pct=calls_pct,
+                    )
                     findings.append(
                         RegressionFinding(
                             id=f"fn-time-{func_name}-{lineno}",
@@ -893,7 +939,7 @@ class DifferentialProfiler:
                             description=(
                                 f"{func_name} ({_short_file(filename)}:{lineno}) cumulative time "
                                 f"increased from {b_cum:.2f} ms to {c_cum:.2f} ms (+{cum_delta:.2f} ms"
-                                f"{f', +{cum_pct:.1f}%' if cum_pct is not None else ''})."
+                                f"{f', +{cum_pct:.1f}%' if cum_pct is not None else ''}). {cause_text}"
                             ),
                             subject=f"{func_name} ({_short_file(filename)}:{lineno})",
                             baseline_value=b_cum,
@@ -908,6 +954,7 @@ class DifferentialProfiler:
                                 "comparison_calls": c_calls,
                                 "baseline_self_time_ms": b_self,
                                 "comparison_self_time_ms": c_self,
+                                "likely_cause": cause_key,
                             },
                         )
                     )
@@ -925,7 +972,8 @@ class DifferentialProfiler:
                             title=f"Call Count Spike: {func_name}",
                             description=(
                                 f"{func_name} ({_short_file(filename)}:{lineno}) calls increased "
-                                f"from {b_calls} to {c_calls} (+{calls_delta}, +{calls_pct:.1f}%)."
+                                f"from {b_calls} to {c_calls} (+{calls_delta}, +{calls_pct:.1f}%). "
+                                f"Likely cause: Repeated loop invocation or N+1 call amplification."
                             ),
                             subject=f"{func_name} ({_short_file(filename)}:{lineno})",
                             baseline_value=float(b_calls or 0),
@@ -938,6 +986,7 @@ class DifferentialProfiler:
                                 "lineno": lineno,
                                 "baseline_cumulative_time_ms": b_cum,
                                 "comparison_cumulative_time_ms": c_cum,
+                                "likely_cause": "call_amplification",
                             },
                         )
                     )

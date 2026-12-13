@@ -61,6 +61,12 @@ async def test_event_loop_lag_detection_and_exception_capture(
     assert snap["failed_tasks_count"] >= 1
     failed_tasks = [t for t in snap["tasks"] if t["exception_type"] == "RuntimeError"]
     assert len(failed_tasks) >= 1
+    assert len(snap["recent_blockers"]) >= 1
+    assert any(
+        "(" in item and ")" in item
+        for blocker in snap["recent_blockers"]
+        for item in blocker["suspected_tasks"]
+    )
 
 
 async def test_cprofile_bounded_capture(async_client: httpx.AsyncClient) -> None:

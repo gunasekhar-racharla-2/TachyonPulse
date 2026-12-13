@@ -339,3 +339,10 @@ export function getSnapshotExportUrl(
 ): string {
   return `${getApiBaseUrl()}/api/v1/snapshots/${encodeURIComponent(snapshotId)}/export?format=${format}`;
 }
+
+export function getSessionExportUrl(
+  sessionId: string,
+  format: "json" | "html",
+): string {
+  return `${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`;
+}

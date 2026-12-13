@@ -4,6 +4,7 @@ import {
   Download,
   FileCode2,
   FolderClock,
+  GitCompare,
   Play,
   RefreshCw,
   Search,
@@ -15,6 +16,7 @@ import {
   createSession,
   createSnapshot,
   getSessionDetail,
+  getSessionExportUrl,
   getSnapshot,
   getSnapshotExportUrl,
   listSessions,
@@ -28,7 +30,11 @@ import type {
 } from "../types/telemetry";
 import { formatBytes, formatMs, formatTimeShort, shortFilePath } from "../utils/formatters";
 
-export function SessionsSnapshotsPage() {
+interface SessionsSnapshotsPageProps {
+  onCompareSession?: (sessionId: string) => void;
+}
+
+export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPageProps = {}) {
   const [sessions, setSessions] = useState<SessionResponse[]>([]);
   const [snapshots, setSnapshots] = useState<SnapshotResponse[]>([]);
   const [loading, setLoading] = useState(true);
@@ -444,6 +450,16 @@ export function SessionsSnapshotsPage() {
                             Stop
                           </button>
                         )}
+                        {onCompareSession && (
+                          <button
+                            type="button"
+                            onClick={() => onCompareSession(sess.id)}
+                            className="inline-flex items-center gap-1 rounded border border-cyan-500/35 bg-cyan-500/15 px-2 py-0.5 text-[11px] text-cyan-200 hover:bg-cyan-500/25"
+                          >
+                            <GitCompare className="h-2.5 w-2.5" />
+                            Compare
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -499,12 +515,85 @@ export function SessionsSnapshotsPage() {
                     {selectedSessionDetail.session.sample_interval_ms} ms
                   </div>
                 </div>
-                {selectedSessionDetail.session.notes && (
-                  <div className="max-w-md text-[11px] text-slate-400">
-                    Notes: {selectedSessionDetail.session.notes}
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={getSessionExportUrl(selectedSessionDetail.session.id, "json")}
+                    download={`tachyonpulse-session-${selectedSessionDetail.session.id}.json`}
+                    aria-label="Export Session JSON"
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                  >
+                    <Download className="h-3 w-3" />
+                    Session JSON
+                  </a>
+                  <a
+                    href={getSessionExportUrl(selectedSessionDetail.session.id, "html")}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label="Export Session HTML"
+                    className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/30"
+                  >
+                    <Download className="h-3 w-3" />
+                    Session HTML
+                  </a>
+                  {onCompareSession && (
+                    <button
+                      type="button"
+                      onClick={() => onCompareSession(selectedSessionDetail.session.id)}
+                      className="inline-flex items-center gap-1 rounded border border-indigo-500/40 bg-indigo-500/20 px-2.5 py-1 text-[11px] text-indigo-200 hover:bg-indigo-500/30"
+                    >
+                      <GitCompare className="h-3 w-3" />
+                      Compare Session
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {selectedSessionDetail.session.notes && (
+                <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 px-3 py-2 text-[11px] text-slate-400">
+                  Notes: {selectedSessionDetail.session.notes}
+                </div>
+              )}
+
+              {selectedSessionDetail.summary && (
+                <div
+                  aria-label="Session Performance Summary"
+                  className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                >
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">Avg / Peak CPU</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-cyan-300">
+                      {selectedSessionDetail.summary.avg_cpu_percent !== null
+                        ? `${selectedSessionDetail.summary.avg_cpu_percent.toFixed(1)}%`
+                        : "—"}{" "}
+                      /{" "}
+                      {selectedSessionDetail.summary.max_cpu_percent !== null
+                        ? `${selectedSessionDetail.summary.max_cpu_percent.toFixed(1)}%`
+                        : "—"}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">Avg / Peak RSS</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-violet-300">
+                      {formatBytes(selectedSessionDetail.summary.avg_memory_rss_bytes)} /{" "}
+                      {formatBytes(selectedSessionDetail.summary.max_memory_rss_bytes)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">Avg / Max Loop Lag</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-amber-300">
+                      {formatMs(selectedSessionDetail.summary.avg_event_loop_lag_ms)} /{" "}
+                      {formatMs(selectedSessionDetail.summary.max_event_loop_lag_ms)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-2.5">
+                    <div className="text-[11px] text-slate-400">Samples / cProfile</div>
+                    <div className="mt-1 font-mono text-sm font-semibold text-emerald-300">
+                      {selectedSessionDetail.summary.resource_samples} res ·{" "}
+                      {selectedSessionDetail.summary.cprofile_snapshots} cProf
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="max-h-60 overflow-auto rounded-lg border border-slate-800">
                 <table className="w-full text-left text-xs">

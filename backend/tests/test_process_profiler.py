@@ -20,6 +20,7 @@ async def test_process_discovery_includes_current_process(async_client: httpx.As
     assert len(current) == 1
     assert current[0]["is_current_process"] is True
     assert current[0]["accessible"] is True
+    assert "ppid" in current[0]
 
 
 async def test_pid_validation_errors(async_client: httpx.AsyncClient) -> None:

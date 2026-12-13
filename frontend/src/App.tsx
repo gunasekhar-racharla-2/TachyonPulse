@@ -1,5 +1,5 @@
 import { Activity, Database, GitCompare } from "lucide-react";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { DashboardPage } from "./pages/DashboardPage";
 
 const DifferentialProfilingPage = lazy(() =>
@@ -16,8 +16,52 @@ const SessionsSnapshotsPage = lazy(() =>
 
 type AppView = "live" | "sessions" | "differential";
 
+function readInitialView(): AppView {
+  try {
+    const param = new URLSearchParams(window.location.search).get("view");
+    if (param === "live" || param === "sessions" || param === "differential") {
+      return param;
+    }
+  } catch {
+    // Ignore invalid location access in restricted runtimes.
+  }
+  return "live";
+}
+
+function writeViewQuery(nextView: AppView): void {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("view", nextView);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  } catch {
+    // Ignore history errors in restricted runtimes.
+  }
+}
+
 export function App() {
-  const [view, setView] = useState<AppView>("live");
+  const [view, setView] = useState<AppView>(readInitialView);
+  const [preselectedSessionId, setPreselectedSessionId] = useState<string | null>(null);
+
+  const selectView = useCallback((nextView: AppView) => {
+    setView(nextView);
+    writeViewQuery(nextView);
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setView(readInitialView());
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const handleCompareSession = useCallback(
+    (sessionId: string) => {
+      setPreselectedSessionId(sessionId);
+      selectView("differential");
+    },
+    [selectView],
+  );
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
@@ -29,7 +73,7 @@ export function App() {
           <div className="flex max-w-full flex-wrap rounded-lg border border-slate-800 bg-slate-900 p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => setView("live")}
+              onClick={() => selectView("live")}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition sm:px-3 ${
                 view === "live"
                   ? "bg-cyan-500/20 text-cyan-300"
@@ -41,7 +85,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setView("sessions")}
+              onClick={() => selectView("sessions")}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition sm:px-3 ${
                 view === "sessions"
                   ? "bg-cyan-500/20 text-cyan-300"
@@ -53,7 +97,7 @@ export function App() {
             </button>
             <button
               type="button"
-              onClick={() => setView("differential")}
+              onClick={() => selectView("differential")}
               className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition sm:px-3 ${
                 view === "differential"
                   ? "bg-cyan-500/20 text-cyan-300"
@@ -69,7 +113,7 @@ export function App() {
 
       {/* Keep DashboardPage mounted so live WebSocket telemetry continues uninterrupted. */}
       <div className={view === "live" ? "block" : "hidden"}>
-        <DashboardPage />
+        <DashboardPage onNavigateView={selectView} />
       </div>
       <Suspense
         fallback={
@@ -78,8 +122,15 @@ export function App() {
           </div>
         }
       >
-        {view === "sessions" && <SessionsSnapshotsPage />}
-        {view === "differential" && <DifferentialProfilingPage />}
+        {view === "sessions" && (
+          <SessionsSnapshotsPage onCompareSession={handleCompareSession} />
+        )}
+        {view === "differential" && (
+          <DifferentialProfilingPage
+            preselectedSessionId={preselectedSessionId}
+            onConsumePreselectedSession={() => setPreselectedSessionId(null)}
+          />
+        )}
       </Suspense>
     </div>
   );

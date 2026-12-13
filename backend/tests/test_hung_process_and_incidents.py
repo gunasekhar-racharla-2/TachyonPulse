@@ -306,3 +306,79 @@ def test_websocket_streams_active_incidents(test_settings: Settings) -> None:
             msg = ws.receive_json()
             assert msg["type"] == "telemetry"
             assert any(item["id"] == inc.id for item in msg["active_incidents"])
+
+
+def test_watch_targets_persist_and_restore_across_restart(test_settings: Settings) -> None:
+    with _ControllableHealthServer() as srv:
+        srv.status_code = 503
+        # Session 1: register target, trigger incident, then tear down backend completely.
+        app1 = create_app(test_settings)
+        with TestClient(app1) as client1:
+            created = client1.post(
+                "/api/v1/incidents/targets",
+                json={
+                    "name": "  persisted-service  ",
+                    "pid": os.getpid(),
+                    "health_url": srv.url,
+                    "check_interval_ms": 5000,
+                    "timeout_ms": 200,
+                    "cooldown_sec": 30.0,
+                    "failure_threshold": 1,
+                    "check_event_loop": False,
+                    "enabled": False,
+                },
+            )
+            assert created.status_code == 201
+            target = created.json()
+            assert target["name"] == "persisted-service"
+            target_id = target["id"]
+
+            chk = client1.post(f"/api/v1/incidents/targets/{target_id}/check")
+            assert chk.status_code == 200
+            incident_id = chk.json()["incident_id"]
+            snapshot_id = chk.json()["snapshot_id"]
+            assert incident_id is not None
+            assert snapshot_id is not None
+
+            # Also insert one corrupt persisted target row directly to prove safe startup handling.
+            app1.state.container.database.run_in_tx(
+                lambda conn: conn.execute(
+                    """
+                    INSERT INTO watch_targets (
+                        id, name, pid, health_url, check_interval_ms, timeout_ms, cooldown_sec,
+                        failure_threshold, check_event_loop, enabled, consecutive_failures,
+                        last_status, created_at, updated_at
+                    )
+                    VALUES ('bad-row', 'bad-url', NULL, 'ftp://invalid.local', 2000, 500, 30.0, 1, 0, 1, 0, 'pending', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')
+                    """
+                )
+            )
+
+        # Session 2: fresh app instance opening the same SQLite DB must restore valid target & links.
+        app2 = create_app(test_settings)
+        with TestClient(app2) as client2:
+            targets = client2.get("/api/v1/incidents/targets").json()
+            assert [t["id"] for t in targets] == [target_id]
+            restored = targets[0]
+            assert restored["name"] == "persisted-service"
+            assert restored["active_incident_id"] == incident_id
+            assert restored["last_status"] == "degraded"
+
+            # Recover target cleanly after simulated backend restart.
+            srv.status_code = 200
+            recovered = client2.post(f"/api/v1/incidents/targets/{target_id}/check").json()
+            assert recovered["healthy"] is True
+            assert recovered["incident_id"] == incident_id
+
+            detail = client2.get(f"/api/v1/incidents/{incident_id}").json()
+            assert detail["incident"]["status"] == "recovered"
+            assert detail["snapshot"]["id"] == snapshot_id
+
+            # Delete target and ensure deletion persists across next restart.
+            del_resp = client2.delete(f"/api/v1/incidents/targets/{target_id}")
+            assert del_resp.status_code == 204
+
+        app3 = create_app(test_settings)
+        with TestClient(app3) as client3:
+            remaining_ids = [t["id"] for t in client3.get("/api/v1/incidents/targets").json()]
+            assert target_id not in remaining_ids

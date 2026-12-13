@@ -47,6 +47,35 @@ export function ProcessSelectorPanel({
 
   const effectiveSelected = selectedPid ?? currentServerPid;
 
+  const { childrenByPpid, processByPid } = useMemo(() => {
+    const byPid = new Map<number, ProcessSummary>();
+    const children = new Map<number, ProcessSummary[]>();
+    for (const proc of processes) {
+      byPid.set(proc.pid, proc);
+    }
+    for (const proc of processes) {
+      if (proc.ppid != null && byPid.has(proc.ppid) && proc.ppid !== proc.pid) {
+        const list = children.get(proc.ppid) ?? [];
+        list.push(proc);
+        children.set(proc.ppid, list);
+      }
+    }
+    return { childrenByPpid: children, processByPid: byPid };
+  }, [processes]);
+
+  const hasLauncherPairs = useMemo(
+    () =>
+      processes.some((proc) => {
+        const children = childrenByPpid.get(proc.pid);
+        return Boolean(
+          children?.length &&
+            ((proc.memory_rss_bytes ?? 0) < 12 * 1024 * 1024 ||
+              children.some((c) => c.cmdline_preview && c.cmdline_preview === proc.cmdline_preview)),
+        );
+      }),
+    [processes, childrenByPpid],
+  );
+
   return (
     <aside className="flex flex-col rounded-xl border border-slate-800/90 bg-slate-900/75 p-4">
       <div className="mb-3 flex items-center justify-between">
@@ -94,6 +123,13 @@ export function ProcessSelectorPanel({
         ))}
       </div>
 
+      {hasLauncherPairs && (
+        <p className="mb-2.5 rounded-lg border border-amber-500/25 bg-amber-950/20 px-2.5 py-1.5 text-[11px] text-amber-200/90">
+          Windows <code className="font-mono">.venv</code> launchers spawn a lightweight stub parent
+          and a child worker. Select the child worker PID for active runtime telemetry.
+        </p>
+      )}
+
       {error && (
         <div className="mb-3 rounded-lg border border-rose-500/30 bg-rose-950/30 p-2.5 text-xs text-rose-300">
           {error}
@@ -114,6 +150,14 @@ export function ProcessSelectorPanel({
         <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
           {filtered.map((proc) => {
             const isSelected = proc.pid === effectiveSelected;
+            const childProcs = childrenByPpid.get(proc.pid) ?? [];
+            const isLauncherStub =
+              !proc.is_current_process &&
+              childProcs.length > 0 &&
+              ((proc.memory_rss_bytes ?? 0) < 12 * 1024 * 1024 ||
+                childProcs.some((c) => c.cmdline_preview && c.cmdline_preview === proc.cmdline_preview));
+            const parentProc = proc.ppid != null ? processByPid.get(proc.ppid) : undefined;
+            const isPythonChildWorker = Boolean(parentProc);
             return (
               <button
                 key={proc.pid}
@@ -146,6 +190,14 @@ export function ProcessSelectorPanel({
                       <Lock className="h-2.5 w-2.5" />
                       DENIED
                     </span>
+                  ) : isLauncherStub ? (
+                    <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
+                      LAUNCHER
+                    </span>
+                  ) : isPythonChildWorker ? (
+                    <span className="shrink-0 rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] text-sky-300">
+                      WORKER
+                    </span>
                   ) : (
                     <span className="shrink-0 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
                       EXTERNAL
@@ -158,6 +210,16 @@ export function ProcessSelectorPanel({
                     <span>CPU {proc.cpu_percent?.toFixed(1) ?? "0.0"}%</span>
                     <span>RSS {formatBytes(proc.memory_rss_bytes)}</span>
                     <span>Threads {proc.num_threads ?? "—"}</span>
+                    {proc.ppid != null && (
+                      <span className="text-slate-500">
+                        {isPythonChildWorker ? `Child of PID ${proc.ppid}` : `PPID ${proc.ppid}`}
+                      </span>
+                    )}
+                    {isLauncherStub && (
+                      <span className="text-amber-300/90">
+                        Spawns PID {childProcs.map((c) => c.pid).join(", ")}
+                      </span>
+                    )}
                   </div>
                 ) : (
                   <p className="mt-1 truncate text-[11px] text-rose-300/80">

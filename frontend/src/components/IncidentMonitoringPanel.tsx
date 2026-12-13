@@ -26,6 +26,7 @@ import type {
   IncidentDetailResponse,
   IncidentResponse,
   IncidentStatus,
+  ProcessSummary,
   WatchTargetResponse,
 } from "../types/telemetry";
 import { formatBytes, formatMs, formatTimeShort, shortFilePath } from "../utils/formatters";
@@ -33,6 +34,7 @@ import { formatBytes, formatMs, formatTimeShort, shortFilePath } from "../utils/
 interface IncidentMonitoringPanelProps {
   liveIncidents?: IncidentResponse[];
   defaultPid?: number | null;
+  processes?: ProcessSummary[];
 }
 
 function statusPillClass(status: string): string {
@@ -61,6 +63,7 @@ function severityBadgeClass(severity: string): string {
 export function IncidentMonitoringPanel({
   liveIncidents = [],
   defaultPid = null,
+  processes = [],
 }: IncidentMonitoringPanelProps) {
   const [targets, setTargets] = useState<WatchTargetResponse[]>([]);
   const [incidents, setIncidents] = useState<IncidentResponse[]>([]);
@@ -300,6 +303,43 @@ export function IncidentMonitoringPanel({
             Refresh
           </button>
         </div>
+
+        {processes.some((p) => p.accessible) && (
+          <div className="mb-2.5 flex flex-wrap items-center gap-2 text-xs">
+            <label htmlFor="watchdog-process-quickpick" className="text-slate-400">
+              Quick-Pick Python Process:
+            </label>
+            <select
+              id="watchdog-process-quickpick"
+              aria-label="Quick-Pick Python Process"
+              defaultValue=""
+              onChange={(e) => {
+                const picked = processes.find((p) => String(p.pid) === e.target.value);
+                if (!picked) return;
+                setTargetPid(String(picked.pid));
+                if (!targetName.trim()) {
+                  setTargetName(
+                    picked.is_current_process
+                      ? `local-server-${picked.pid}`
+                      : `${picked.name.replace(/\.exe$/i, "")}-${picked.pid}`,
+                  );
+                }
+              }}
+              className="max-w-md rounded-lg border border-slate-800 bg-slate-950 px-2.5 py-1 text-xs text-slate-200 focus:border-cyan-500/50 focus:outline-none"
+            >
+              <option value="">Select discovered PID to pre-fill...</option>
+              {processes
+                .filter((p) => p.accessible)
+                .map((p) => (
+                  <option key={p.pid} value={p.pid}>
+                    PID {p.pid} — {p.name}
+                    {p.is_current_process ? " (IN-PROCESS)" : ""}
+                    {p.cmdline_preview ? ` · ${p.cmdline_preview.slice(0, 48)}` : ""}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-6">
           <input

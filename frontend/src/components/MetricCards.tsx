@@ -34,18 +34,27 @@ export function MetricCards({ telemetry }: MetricCardsProps) {
           <Cpu className="h-4 w-4 text-cyan-400" />
         </div>
         <div className="mt-2 flex items-baseline gap-2">
-          <span className="font-mono text-2xl font-semibold text-slate-100">
-            {resources.process.cpu_percent.toFixed(1)}%
-          </span>
+          {resources.process.cpu_warmup ? (
+            <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-sm font-medium text-amber-300">
+              Warming up
+            </span>
+          ) : (
+            <span className="font-mono text-2xl font-semibold text-slate-100">
+              {resources.process.cpu_percent.toFixed(1)}%
+            </span>
+          )}
           <span className="font-mono text-xs text-slate-400">
             Host {resources.system.cpu_percent.toFixed(1)}%
           </span>
         </div>
         <p className="mt-1.5 text-xs text-slate-500">
-          {resources.system.cpu_count_logical} logical cores
-          {resources.system.cpu_count_physical
-            ? ` (${resources.system.cpu_count_physical} physical)`
-            : ""}
+          {resources.process.cpu_warmup
+            ? "Baseline CPU interval warming up — next tick shows measured CPU %."
+            : `${resources.system.cpu_count_logical} logical cores${
+                resources.system.cpu_count_physical
+                  ? ` (${resources.system.cpu_count_physical} physical)`
+                  : ""
+              }`}
         </p>
       </div>
 

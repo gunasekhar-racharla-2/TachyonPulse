@@ -69,6 +69,26 @@ const sampleSnapshots: SnapshotResponse[] = [
 
 const sampleDetail: SessionDetailResponse = {
   session: sampleSessions[0],
+  summary: {
+    session_id: "sess-hist-1",
+    session_name: "checkout-baseline",
+    status: "stopped",
+    target_pid: 4242,
+    resource_samples: 4,
+    async_samples: 2,
+    thread_samples: 2,
+    cprofile_snapshots: 1,
+    manual_snapshots: 0,
+    avg_cpu_percent: 19.4,
+    max_cpu_percent: 28.2,
+    avg_memory_rss_bytes: 72 * 1024 * 1024,
+    max_memory_rss_bytes: 80 * 1024 * 1024,
+    avg_event_loop_lag_ms: 14.5,
+    max_event_loop_lag_ms: 21.0,
+    avg_active_threads: 5,
+    total_cprofile_time_ms: 120.5,
+    total_cprofile_calls: 850,
+  },
   recent_metrics: [
     {
       id: 1,
@@ -254,6 +274,9 @@ describe("Sessions & Snapshots Browsing Page", () => {
           { status: 200 },
         );
       }
+      if (url.includes("/api/v1/sessions/sess-hist-1")) {
+        return new Response(JSON.stringify(sampleDetail), { status: 200 });
+      }
       if (url.includes("/api/v1/sessions")) {
         return new Response(JSON.stringify(sampleSessions), { status: 200 });
       }
@@ -270,6 +293,23 @@ describe("Sessions & Snapshots Browsing Page", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { name: /Profiling Sessions & Diagnostic Snapshots/i }),
+      ).toBeInTheDocument();
+    });
+
+    // Trigger session summary + direct compare handoff to Differential Profiling
+    fireEvent.click(screen.getByText("checkout-baseline"));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Session Performance Summary")).toBeInTheDocument();
+      expect(screen.getByLabelText("Export Session JSON")).toHaveAttribute(
+        "href",
+        expect.stringContaining("/api/v1/sessions/sess-hist-1/export?format=json"),
+      );
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Compare Session/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /Differential Profiling/i }),
       ).toBeInTheDocument();
     });
   });

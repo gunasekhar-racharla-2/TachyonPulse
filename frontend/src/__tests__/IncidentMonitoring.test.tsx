@@ -319,4 +319,39 @@ describe("Incident Monitoring Panel & Live WebSocket Alerts", () => {
       expect(screen.getByText(/Hung Process Watchdog/i)).toBeInTheDocument();
     });
   });
+
+  it("pre-fills PID and target name from Quick-Pick Python Process dropdown", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),
+    );
+
+    render(
+      <IncidentMonitoringPanel
+        processes={[
+          {
+            pid: 7777,
+            ppid: 1,
+            name: "python.exe",
+            status: "running",
+            is_current_process: false,
+            accessible: true,
+            username: "dev",
+            cpu_percent: 1.5,
+            memory_rss_bytes: 32 * 1024 * 1024,
+            num_threads: 4,
+            create_time_epoch: 1700000000,
+            cmdline_preview: "uvicorn demo_app:app",
+            access_error: null,
+          },
+        ]}
+      />,
+    );
+
+    const select = await screen.findByLabelText("Quick-Pick Python Process");
+    fireEvent.change(select, { target: { value: "7777" } });
+
+    expect(screen.getByPlaceholderText("PID (optional)")).toHaveValue("7777");
+    expect(screen.getByPlaceholderText("Target name...")).toHaveValue("python-7777");
+  });
 });

@@ -13,10 +13,11 @@ TachyonPulse is a Python 3.12+ runtime observability and profiling platform desi
 - **Real-time WebSocket streaming:** Implemented via `WS /api/v1/ws/metrics` (`LiveStreamManager`), streaming system/process CPU, memory, thread diagnostics, event-loop lag, blocker alerts, and live flamegraphs every 2 seconds (configurable) with multi-client safety and graceful shutdown.
 - **Interactive React dashboard:** Implemented using React, Vite, Tailwind CSS, Recharts, and D3 (`FlamegraphPanel`), featuring live metric cards, CPU/memory/lag charts, D3 flamegraph zooming/search, process selector/filtering, expandable thread stack traces, and event-loop blocker alerts + workload simulator.
 - **Differential profiling & regression detection:** Implemented across backend (`DifferentialProfiler`, SQLite `session_comparisons`, standalone HTML report generator) and frontend (`DifferentialProfilingPage`, `DifferentialFlamegraph`), comparing two stored profiling sessions across function-level timings, call counts, CPU, memory, and event-loop lag with configurable thresholds.
-- **Hung process detection & automated diagnostic snapshots:** Implemented via `HungProcessMonitor` (`backend/app/profiler/watchdog.py`), SQLite `incidents` persistence, cooldown-guarded deduplication, lifecycle tracking (`detected` -> `investigating` -> `recovered`), standalone JSON/HTML snapshot exports, WebSocket `active_incidents` alerts, and `IncidentMonitoringPanel` in the React dashboard.
-- **Historical Sessions & Diagnostic Snapshots Browser:** Implemented via `SessionsSnapshotsPage` (`frontend/src/pages/SessionsSnapshotsPage.tsx`), enabling session lifecycle management (`create`, `stop`, `list`, `session detail` metric timelines), manual snapshot capture, structured `cProfile`/thread/async/capability inspection, Raw JSON toggle, and JSON/HTML export downloads.
-- **Performance audit, benchmarking & overhead optimization:** Implemented reproducible microbenchmarks, deterministic in-process ASGI benchmarks, multi-round live Uvicorn HTTP/WS/`cProfile` benchmarks, and a full bottleneck->fix->comparison demonstration (`backend/benchmarks/`), plus Vite bundle code-splitting reducing the initial app bundle from `682.55 kB` to `77.30 kB` with zero chunk-size warnings. Full results are documented in [Performance Comparison Report](docs/PERFORMANCE_REPORT.md).
-- **End-to-end validation & automated tests:** **40 backend tests** (`pytest` + `HTTPX` + live Uvicorn E2E) and **10 frontend tests** (`Vitest` + React Testing Library) pass, `npm run build` (`tsc -b && vite build`) succeeds, and the full QA acceptance audit completed (**64 checks executed: 63 passed, 0 failed, 1 blocked**).
+- **Hung process detection & automated diagnostic snapshots:** Implemented via `HungProcessMonitor` (`backend/app/profiler/watchdog.py`), SQLite `incidents` and persistent `watch_targets` tables (surviving backend restarts), cooldown-guarded deduplication, lifecycle tracking (`detected` -> `investigating` -> `recovered`), standalone JSON/HTML snapshot exports, WebSocket `active_incidents` alerts, and `IncidentMonitoringPanel` with discovered-PID quick-pick in the React dashboard.
+- **Historical Sessions & Diagnostic Snapshots Browser:** Implemented via `SessionsSnapshotsPage` (`frontend/src/pages/SessionsSnapshotsPage.tsx`), enabling session lifecycle management (`create`, `stop`, `list`, `session detail` metric timelines + aggregated `SessionMetricSummary` KPI cards), standalone JSON/HTML session exports (`GET /api/v1/sessions/{id}/export`), one-click **Compare Session** handoff to Differential Profiling, manual snapshot capture, structured `cProfile`/thread/async/capability inspection, and Raw JSON toggle.
+- **Customer Readiness & Developer Polish (Phase 8):** Added dismissible interactive `OnboardingBanner` explaining in-process vs. external PID profiling modes, Windows `.venv` `LAUNCHER` vs. `WORKER` `ppid` process hierarchy hints, external CPU `Warming up` baseline disclosure, enriched `AsyncBlockerEvent` coroutine names, root-cause attribution (`cpu_self_time`, `call_amplification`, `downstream_wait`) on differential findings, active-vs-idle thread stack sorting + **Copy Stack**, `?view=` URL reload synchronization, `scripts/start_dev.ps1` dev launcher, and reverse-proxy `wss://` deployment documentation.
+- **Performance audit, benchmarking & overhead optimization:** Implemented reproducible microbenchmarks, deterministic in-process ASGI benchmarks, multi-round live Uvicorn HTTP/WS/`cProfile` benchmarks, and a full bottleneck->fix->comparison demonstration (`backend/benchmarks/`), plus Vite bundle code-splitting reducing the initial app bundle from `682.55 kB` to `89.44 kB` (`21.54 kB` gzip) with zero chunk-size warnings. Full results are documented in [Performance Comparison Report](docs/PERFORMANCE_REPORT.md) and [Phase 8 Test Report](docs/PHASE8_TEST_REPORT.md).
+- **End-to-end validation & automated tests:** **46 backend tests** (`pytest` + `HTTPX` + live Uvicorn restart & E2E) and **15 frontend tests** (`Vitest` + React Testing Library) pass, `npm run build` (`tsc -b && vite build`) succeeds, Phase 8 live Playwright Chromium browser E2E (`0` console/HTTP errors) succeeds, alongside the Task 1–7 QA acceptance audit (**64 checks executed: 63 passed, 0 failed, 1 blocked**).
 
 ---
 
@@ -37,7 +38,7 @@ TachyonPulse is a Python 3.12+ runtime observability and profiling platform desi
 | **Backend API & Streaming** | FastAPI, Uvicorn, Pydantic v2, WebSockets | Implemented |
 | **Storage** | SQLite (WAL mode) | Implemented |
 | **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, Recharts, D3, Lucide | Implemented |
-| **Testing** | `pytest`, `pytest-asyncio`, `HTTPX`, `Vitest`, `@testing-library/react` | Implemented (40 backend + 10 frontend passing) |
+| **Testing** | `pytest`, `pytest-asyncio`, `HTTPX`, `Vitest`, `@testing-library/react` | Implemented (46 backend + 15 frontend passing) |
 
 ---
 
@@ -47,10 +48,16 @@ TachyonPulse is a Python 3.12+ runtime observability and profiling platform desi
 Tachyonpulse/
 ├── .gitignore
 ├── README.md
+├── scripts/
+│   └── start_dev.ps1
 ├── docs/
 │   ├── architecture.md
 │   ├── DEVELOPMENT_LOG.md
 │   ├── PERFORMANCE_REPORT.md
+│   ├── PHASE8_IMPLEMENTATION_REPORT.md
+│   ├── PHASE8_TEST_REPORT.md
+│   ├── PRODUCT_AUDIT.md
+│   ├── PRODUCT_IMPROVEMENT_PLAN.md
 │   └── requirements.md
 ├── backend/
 │   ├── .env.example
@@ -153,6 +160,7 @@ Tachyonpulse/
         │   ├── FlamegraphPanel.tsx
         │   ├── IncidentMonitoringPanel.tsx
         │   ├── MetricCards.tsx
+        │   ├── OnboardingBanner.tsx
         │   ├── ProcessSelectorPanel.tsx
         │   ├── ResourceCharts.tsx
         │   ├── StatusHeader.tsx
@@ -176,6 +184,18 @@ Tachyonpulse/
 ---
 
 ## Running the Complete Application Locally
+
+### Option A: One-Command Launcher (Windows PowerShell)
+
+Once `backend\.venv` (`pip install -r backend\requirements.txt`) and `frontend\node_modules` (`npm install`) are installed:
+
+```powershell
+.\scripts\start_dev.ps1
+```
+
+This initializes missing `.env` files non-destructively from `.env.example`, launches FastAPI (`http://127.0.0.1:8000`) and Vite (`http://127.0.0.1:5173`), and terminates both cleanly on `Ctrl+C`.
+
+### Option B: Manual Two-Terminal Setup
 
 ### 1. Backend Setup & Server (Terminal 1)
 
@@ -206,7 +226,7 @@ Open the dashboard at `http://localhost:5173`.
 ### 3. Running Tests, Benchmarks & Production Build
 
 ```powershell
-# Backend tests (40 tests, including live Uvicorn & E2E workflows)
+# Backend tests (46 tests, including restart durability & live Uvicorn E2E)
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 
@@ -216,11 +236,73 @@ cd backend
 .\.venv\Scripts\python.exe benchmarks\demo_bottleneck_workflow.py --requests 35
 .\.venv\Scripts\python.exe benchmarks\generate_report.py
 
-# Frontend tests & production build (10 tests + tsc/vite)
+# Frontend tests & production build (15 tests + tsc/vite)
 cd frontend
 npm test
 npm run build
 ```
+
+---
+
+## Production Deployment (Nginx / Caddy & Secure `wss://` WebSockets)
+
+TachyonPulse inspects its active ASGI worker (`sys._current_frames()`, asyncio event loop) and runs an automated watchdog scheduler backed by SQLite WAL. Deploy **one backend worker (`--workers 1`)** per monitored service instance behind a TLS-terminating reverse proxy:
+
+1. **Backend configuration (`backend/.env`):**
+   ```env
+   TACHYON_ENVIRONMENT=production
+   TACHYON_CORS_ORIGINS=["https://profiler.example.com"]
+   TACHYON_WS_DEFAULT_INTERVAL_MS=2000
+   ```
+   Launch Uvicorn behind your proxy:
+   ```bash
+   uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips='127.0.0.1'
+   ```
+2. **Frontend production build (`frontend/.env.production`):**
+   ```env
+   VITE_API_BASE_URL=https://profiler.example.com
+   VITE_WS_BASE_URL=wss://profiler.example.com
+   ```
+   Build static assets with `npm run build` (`frontend/dist/`).
+3. **Nginx reverse proxy (`wss://` Upgrade + Long-Lived Stream Timeouts):**
+   ```nginx
+   server {
+       listen 443 ssl http2;
+       server_name profiler.example.com;
+
+       root /var/www/tachyonpulse/dist;
+       index index.html;
+
+       location / {
+           try_files $uri $uri/ /index.html;
+       }
+
+       location /api/ {
+           proxy_pass http://127.0.0.1:8000;
+           proxy_http_version 1.1;
+           proxy_set_header Host $host;
+           proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+           proxy_set_header X-Forwarded-Proto $scheme;
+           proxy_set_header Upgrade $http_upgrade;
+           proxy_set_header Connection "upgrade";
+           proxy_read_timeout 3600s;
+           proxy_send_timeout 3600s;
+       }
+   }
+   ```
+4. **Caddy reverse proxy (`Caddyfile`, automatic HTTPS + WebSockets):**
+   ```caddyfile
+   profiler.example.com {
+       handle /api/* {
+           reverse_proxy 127.0.0.1:8000
+       }
+       handle {
+           root * /var/www/tachyonpulse/dist
+           try_files {path} /index.html
+           file_server
+       }
+   }
+   ```
 
 ---
 
@@ -242,7 +324,8 @@ npm run build
 | | `POST /api/v1/profiler/cprofile` | Bounded on-demand `cProfile` capture + flamegraph tree |
 | **Sessions & Snapshots** | `POST /api/v1/sessions` | Start a profiling session targeting a validated PID |
 | | `GET /api/v1/sessions` | List stored profiling sessions |
-| | `GET /api/v1/sessions/{session_id}` | Retrieve session details, recent metrics, and snapshots |
+| | `GET /api/v1/sessions/{session_id}` | Retrieve session details, aggregated `summary`, recent metrics, and snapshots |
+| | `GET /api/v1/sessions/{session_id}/export` | Download profiling session summary & timeline as JSON or standalone HTML |
 | | `POST /api/v1/sessions/{session_id}/stop` | Stop an active profiling session |
 | | `GET /api/v1/sessions/{session_id}/metrics` | Query persisted timestamped metrics for a session |
 | | `POST /api/v1/snapshots` | Capture and persist a manual profiling snapshot |
@@ -268,7 +351,7 @@ npm run build
 An isolated automated product QA and acceptance audit covering browser UI responsiveness (desktop, tablet, mobile), customer input validation, WebSocket streaming, profiling diagnostics, differential regression detection, hung-process watchdog recovery, security/XSS hygiene, performance benchmarks, clean setup, and an end-to-end bottleneck demonstration has been completed under [`qa/`](qa/README.md):
 
 - **Acceptance Suite Results:** **64 checks executed — 63 passed, 0 failed, 1 blocked** (remote cloud/TLS deployment is blocked because staging host/cloud credentials are unavailable in this local workspace; local Vite production preview with WebSocket streaming passed).
-- **Automated Regression & Build Verification:** **40 backend tests** (`pytest` + `HTTPX` + live Uvicorn E2E) pass, **10 frontend tests** (`Vitest` + React Testing Library) pass, and the production build (`tsc -b && vite build`) succeeds.
+- **Automated Regression & Build Verification:** **46 backend tests** (`pytest` + `HTTPX` + live Uvicorn E2E) pass, **15 frontend tests** (`Vitest` + React Testing Library) pass, and the production build (`tsc -b && vite build`) succeeds.
 - **Overhead Assessment:** Steady-state live monitoring (`1,000 ms` session / `2,000 ms` WebSocket cadence) runs within single-machine scheduler variance, whereas continuous `cProfile` and high-frequency SQLite persistence exceed 2% throughput degradation; universal sub-2% overhead is not claimed across all modes.
 - **QA Reports & Catalogs:**
   - [Final QA & Product Acceptance Report](qa/FINAL_QA_REPORT.md) — Executive summary, section totals, database/API evidence, and verdict.
@@ -284,4 +367,8 @@ An isolated automated product QA and acceptance audit covering browser UI respon
 - [System Architecture](docs/architecture.md) — Component boundaries, profiling strategy, WebSocket streaming, and design trade-offs.
 - [Development Log](docs/DEVELOPMENT_LOG.md) — Chronological engineering log of milestones, decisions, and verified test runs.
 - [Performance Report](docs/PERFORMANCE_REPORT.md) — Pre/post optimization microbenchmarks, live Uvicorn & ASGI throughput/latency results, and `< 2%` target assessment.
+- [Phase 8 Product Audit](docs/PRODUCT_AUDIT.md) — Complete 14-area customer & engineering readiness audit.
+- [Phase 8 Improvement Plan](docs/PRODUCT_IMPROVEMENT_PLAN.md) — Prioritized P0–P3 roadmap and technical designs.
+- [Phase 8 Implementation Report](docs/PHASE8_IMPLEMENTATION_REPORT.md) — Detailed Phase 8 implementation summary, defects resolved, changed files, and before/after UI evidence.
+- [Phase 8 Test & Verification Report](docs/PHASE8_TEST_REPORT.md) — Post-edit unit/integration tests, real restart persistence, browser E2E, and benchmark results.
 - [Backend Setup & Capabilities](backend/README.md) — Environment compatibility matrix and local backend commands.

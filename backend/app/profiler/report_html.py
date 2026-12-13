@@ -5,7 +5,12 @@ from __future__ import annotations
 import html
 from pathlib import Path
 
-from app.models.schemas import ComparisonResultResponse, IncidentResponse, SnapshotResponse
+from app.models.schemas import (
+    ComparisonResultResponse,
+    IncidentResponse,
+    SessionDetailResponse,
+    SnapshotResponse,
+)
 
 
 def _fmt_num(val: float | int | None, suffix: str = "", digits: int = 2) -> str:
@@ -421,6 +426,121 @@ def render_diagnostic_snapshot_html_report(
     <section class="card">
       <h2>Thread Stack Dumps</h2>
       {threads_section}
+    </section>
+  </div>
+</body>
+</html>
+"""
+
+
+def render_session_html_report(detail: SessionDetailResponse) -> str:
+    """Render a standalone, HTML-escaped report for a single profiling session."""
+    esc = html.escape
+    sess = detail.session
+    summary = detail.summary
+
+    avg_rss_mb = (
+        round(summary.avg_memory_rss_bytes / (1024 * 1024), 2)
+        if summary and summary.avg_memory_rss_bytes is not None
+        else None
+    )
+    peak_rss_mb = (
+        round(summary.max_memory_rss_bytes / (1024 * 1024), 2)
+        if summary and summary.max_memory_rss_bytes is not None
+        else None
+    )
+
+    metric_rows = "".join(
+        f"""
+        <tr>
+          <td><code>{esc(m.recorded_at.isoformat())}</code></td>
+          <td><code>{esc(m.metric_type)}</code></td>
+          <td class="num">{_fmt_num(m.cpu_percent, '%')}</td>
+          <td class="num">{_fmt_num(round(m.memory_rss_bytes / (1024 * 1024), 2) if m.memory_rss_bytes is not None else None, ' MB')}</td>
+          <td class="num">{_fmt_num(m.event_loop_lag_ms, ' ms')}</td>
+          <td class="num">{_fmt_num(m.active_threads)}</td>
+        </tr>
+        """
+        for m in detail.recent_metrics[:80]
+    ) or '<tr><td colspan="6" class="empty">No metrics recorded for this session.</td></tr>'
+
+    snapshot_rows = "".join(
+        f"""
+        <tr>
+          <td><strong>{esc(sn.label)}</strong><div class="sub"><code>{esc(sn.id)}</code></div></td>
+          <td><code>{esc(sn.snapshot_type)}</code></td>
+          <td class="num">{sn.pid}</td>
+          <td>{esc(sn.created_at.isoformat())}</td>
+        </tr>
+        """
+        for sn in detail.snapshots[:50]
+    ) or '<tr><td colspan="4" class="empty">No snapshots attached to this session.</td></tr>'
+
+    notes_html = f"<p><strong>Notes:</strong> {esc(sess.notes)}</p>" if sess.notes else ""
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TachyonPulse Session Report — {esc(sess.name)}</title>
+  <style>
+    :root {{ color-scheme: dark; }}
+    body {{
+      margin: 0; padding: 32px 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #020617; color: #e2e8f0; line-height: 1.5;
+    }}
+    .container {{ max-width: 1150px; margin: 0 auto; }}
+    h1 {{ margin: 0 0 6px; font-size: 24px; color: #f8fafc; }}
+    h2 {{ margin: 0 0 12px; font-size: 16px; color: #f1f5f9; }}
+    .meta {{ color: #94a3b8; font-size: 13px; margin-bottom: 20px; }}
+    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(185px, 1fr)); gap: 12px; margin-bottom: 20px; }}
+    .card {{ background: #0f172a; border: 1px solid #1e293b; border-radius: 10px; padding: 16px; margin-bottom: 20px; }}
+    .kpi-label {{ font-size: 12px; color: #94a3b8; }}
+    .kpi-val {{ font-size: 19px; font-weight: 700; margin-top: 4px; font-family: ui-monospace, monospace; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+    th, td {{ padding: 8px 10px; border-bottom: 1px solid #1e293b; text-align: left; }}
+    th {{ color: #94a3b8; font-size: 12px; text-transform: uppercase; }}
+    .num {{ text-align: right; font-family: ui-monospace, monospace; }}
+    .sub {{ font-size: 11px; color: #94a3b8; }}
+    .empty {{ text-align: center; color: #64748b; padding: 16px; }}
+    code {{ font-family: ui-monospace, monospace; color: #67e8f9; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>TachyonPulse Profiling Session Report</h1>
+    <div class="meta">
+      Session: <strong>{esc(sess.name)}</strong> · ID: <code>{esc(sess.id)}</code> ·
+      PID: <code>{sess.target_pid}</code> · Status: <code>{esc(sess.status)}</code> ·
+      Interval: {sess.sample_interval_ms} ms
+    </div>
+    <section class="card">
+      <h2>Timeline &amp; Configuration</h2>
+      <p><strong>Created:</strong> {esc(sess.created_at.isoformat())} · <strong>Stopped:</strong> {esc(sess.stopped_at.isoformat()) if sess.stopped_at else 'Still active'}</p>
+      {notes_html}
+    </section>
+    <div class="grid">
+      <div class="card"><div class="kpi-label">Avg / Peak CPU</div><div class="kpi-val">{_fmt_num(summary.avg_cpu_percent if summary else None, '%')} / {_fmt_num(summary.max_cpu_percent if summary else None, '%')}</div></div>
+      <div class="card"><div class="kpi-label">Avg / Peak RSS</div><div class="kpi-val">{_fmt_num(avg_rss_mb, ' MB')} / {_fmt_num(peak_rss_mb, ' MB')}</div></div>
+      <div class="card"><div class="kpi-label">Avg / Max Loop Lag</div><div class="kpi-val">{_fmt_num(summary.avg_event_loop_lag_ms if summary else None, ' ms')} / {_fmt_num(summary.max_event_loop_lag_ms if summary else None, ' ms')}</div></div>
+      <div class="card"><div class="kpi-label">Avg Threads</div><div class="kpi-val">{_fmt_num(summary.avg_active_threads if summary else None)}</div></div>
+      <div class="card"><div class="kpi-label">cProfile Calls</div><div class="kpi-val">{_fmt_num(summary.total_cprofile_calls if summary else None)}</div></div>
+    </div>
+    <section class="card">
+      <h2>Recorded Telemetry Samples (Newest First)</h2>
+      <table>
+        <thead><tr><th>Timestamp</th><th>Type</th><th class="num">CPU %</th><th class="num">RSS</th><th class="num">Loop Lag</th><th class="num">Threads</th></tr></thead>
+        <tbody>{metric_rows}</tbody>
+      </table>
+    </section>
+    <section class="card">
+      <h2>Attached Snapshots ({len(detail.snapshots)})</h2>
+      <table>
+        <thead><tr><th>Label / ID</th><th>Type</th><th class="num">PID</th><th>Captured At</th></tr></thead>
+        <tbody>{snapshot_rows}</tbody>
+      </table>
     </section>
   </div>
 </body>

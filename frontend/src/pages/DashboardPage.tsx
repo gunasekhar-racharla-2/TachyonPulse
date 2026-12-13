@@ -5,17 +5,28 @@ import { CapabilitiesNotice } from "../components/CapabilitiesNotice";
 import { FlamegraphPanel } from "../components/FlamegraphPanel";
 import { IncidentMonitoringPanel } from "../components/IncidentMonitoringPanel";
 import { MetricCards } from "../components/MetricCards";
+import { OnboardingBanner } from "../components/OnboardingBanner";
 import { ProcessSelectorPanel } from "../components/ProcessSelectorPanel";
 import { ResourceCharts } from "../components/ResourceCharts";
 import { StatusHeader } from "../components/StatusHeader";
 import { ThreadDiagnosticsPanel } from "../components/ThreadDiagnosticsPanel";
 import { useLiveTelemetry } from "../hooks/useLiveTelemetry";
-import { ApiError, fetchCapabilities, fetchProcesses } from "../services/apiClient";
+import {
+  ApiError,
+  fetchCapabilities,
+  fetchProcesses,
+  getApiBaseUrl,
+  getWsBaseUrl,
+} from "../services/apiClient";
 import type { CapabilitiesResponse, ProcessSummary } from "../types/telemetry";
 
 type ActiveTab = "overview" | "flamegraph" | "threads" | "async" | "incidents";
 
-export function DashboardPage() {
+interface DashboardPageProps {
+  onNavigateView?: (view: "live" | "sessions" | "differential") => void;
+}
+
+export function DashboardPage({ onNavigateView }: DashboardPageProps) {
   const live = useLiveTelemetry(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>("overview");
   const [capabilities, setCapabilities] = useState<CapabilitiesResponse | null>(null);
@@ -36,8 +47,8 @@ export function DashboardPage() {
     } catch (err) {
       setProcessesError(
         err instanceof ApiError
-          ? err.message
-          : "Unable to reach TachyonPulse backend API.",
+          ? `${err.message} (API target: ${getApiBaseUrl()})`
+          : `Unable to reach TachyonPulse backend API at ${getApiBaseUrl()}. Verify backend startup (uvicorn app.main:app --port 8000) and /api/v1/health.`,
       );
     } finally {
       setProcessesLoading(false);
@@ -79,9 +90,16 @@ export function DashboardPage() {
             role="alert"
             className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/40 bg-rose-950/30 px-4 py-3 text-xs text-rose-200"
           >
-            <div className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
-              <span>{live.errorMessage}</span>
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <div>
+                <div>{live.errorMessage}</div>
+                <div className="mt-1 font-mono text-[11px] text-rose-200/80">
+                  Target WebSocket: {getWsBaseUrl()} · API: {getApiBaseUrl()} — check that FastAPI
+                  is running (uvicorn app.main:app --port 8000) or update VITE_API_BASE_URL /
+                  VITE_WS_BASE_URL.
+                </div>
+              </div>
             </div>
             <button
               type="button"
@@ -116,6 +134,8 @@ export function DashboardPage() {
             </button>
           </div>
         )}
+
+        <OnboardingBanner onSelectTab={setActiveTab} onNavigateView={onNavigateView} />
 
         <MetricCards telemetry={live.telemetry} />
 
@@ -180,6 +200,7 @@ export function DashboardPage() {
                   history={live.history}
                   lagThresholdMs={live.telemetry?.async_metrics?.lag_threshold_ms ?? null}
                   isCurrentProcess={isCurrentProcess}
+                  switchingToPid={live.switchingToPid}
                 />
                 <FlamegraphPanel
                   liveFlamegraph={live.telemetry?.flamegraph ?? null}
@@ -227,6 +248,7 @@ export function DashboardPage() {
               <IncidentMonitoringPanel
                 liveIncidents={liveIncidents}
                 defaultPid={currentServerPid}
+                processes={processes}
               />
             )}
           </div>

@@ -5,7 +5,23 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def _strip_required_text(value: Any) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            raise ValueError("Value cannot be blank or whitespace-only.")
+        return stripped
+    return value
+
+
+def _strip_optional_text(value: Any) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return value
 
 
 class ErrorDetail(BaseModel):
@@ -56,6 +72,7 @@ class CapabilitiesResponse(BaseModel):
 
 class ProcessSummary(BaseModel):
     pid: int
+    ppid: int | None = None
     name: str
     status: str
     is_current_process: bool
@@ -252,6 +269,7 @@ class ProcessResourceSnapshot(BaseModel):
     num_threads: int
     uptime_seconds: float
     open_handles_or_fds: int | None = None
+    cpu_warmup: bool = False
 
 
 class ResourceMetricsSnapshot(BaseModel):
@@ -271,6 +289,16 @@ class SessionCreateRequest(BaseModel):
     target_pid: int | None = Field(default=None, ge=1)
     sample_interval_ms: int = Field(default=500, ge=50, le=10000)
     notes: str | None = Field(default=None, max_length=1000)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _validate_name(cls, value: Any) -> Any:
+        return _strip_required_text(value)
+
+    @field_validator("notes", mode="before")
+    @classmethod
+    def _validate_notes(cls, value: Any) -> Any:
+        return _strip_optional_text(value)
 
 
 class SessionResponse(BaseModel):
@@ -306,6 +334,11 @@ class SnapshotCreateRequest(BaseModel):
     include_async_tasks: bool = True
     include_resources: bool = True
 
+    @field_validator("label", mode="before")
+    @classmethod
+    def _validate_label(cls, value: Any) -> Any:
+        return _strip_required_text(value)
+
 
 class SnapshotResponse(BaseModel):
     id: str
@@ -320,6 +353,7 @@ class SnapshotResponse(BaseModel):
 
 class SessionDetailResponse(BaseModel):
     session: SessionResponse
+    summary: SessionMetricSummary | None = None
     recent_metrics: list[MetricRecord]
     snapshots: list[SnapshotResponse]
 
@@ -525,6 +559,13 @@ class ComparisonCreateRequest(BaseModel):
     comparison_session_id: str = Field(..., min_length=1, max_length=64)
     thresholds: RegressionThresholds | None = None
 
+    @field_validator("name", mode="before")
+    @classmethod
+    def _validate_optional_name(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        return _strip_required_text(value)
+
 
 class ComparisonSummaryResponse(BaseModel):
     id: str
@@ -576,6 +617,16 @@ class WatchTargetCreateRequest(BaseModel):
     failure_threshold: int = Field(default=1, ge=1, le=20)
     check_event_loop: bool = True
     enabled: bool = True
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _validate_name(cls, value: Any) -> Any:
+        return _strip_required_text(value)
+
+    @field_validator("health_url", mode="before")
+    @classmethod
+    def _validate_health_url(cls, value: Any) -> Any:
+        return _strip_optional_text(value)
 
 
 class WatchTargetResponse(BaseModel):

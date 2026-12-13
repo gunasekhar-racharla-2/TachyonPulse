@@ -95,3 +95,4 @@ qa/evidence/api/demo_diagnostic_snapshot.json
 qa/evidence/api/section2_inputs_trace.json
 qa/evidence/api/section3_4_trace.json
 qa/scripts/_diff_probe.py
+docs/phase8_evidence/screenshots/

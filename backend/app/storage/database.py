@@ -95,6 +95,31 @@ CREATE TABLE IF NOT EXISTS incidents (
 
 CREATE INDEX IF NOT EXISTS idx_incidents_status_time
     ON incidents (status, detected_at DESC);
+
+CREATE TABLE IF NOT EXISTS watch_targets (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    pid INTEGER,
+    health_url TEXT,
+    check_interval_ms INTEGER NOT NULL,
+    timeout_ms INTEGER NOT NULL,
+    cooldown_sec REAL NOT NULL,
+    failure_threshold INTEGER NOT NULL,
+    check_event_loop INTEGER NOT NULL CHECK (check_event_loop IN (0, 1)),
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    consecutive_failures INTEGER NOT NULL DEFAULT 0,
+    last_checked_at TEXT,
+    last_status TEXT NOT NULL DEFAULT 'pending',
+    last_latency_ms REAL,
+    last_error TEXT,
+    active_incident_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (active_incident_id) REFERENCES incidents(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_watch_targets_enabled_created
+    ON watch_targets (enabled, created_at ASC);
 """
 
 

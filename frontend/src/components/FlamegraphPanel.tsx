@@ -236,12 +236,16 @@ export function FlamegraphPanel({
               type="button"
               onClick={handleRunCProfile}
               disabled={cprofileLoading || !isCurrentProcess}
+              title="cProfile traces every Python function call for the selected window and adds active tracing CPU overhead while running."
               className="inline-flex items-center gap-1 rounded bg-orange-500/20 px-2 py-0.5 font-medium text-orange-300 transition hover:bg-orange-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Play className="h-3 w-3" />
               {cprofileLoading ? "Profiling..." : "Capture"}
             </button>
           </div>
+          <span className="rounded border border-amber-500/25 bg-amber-950/20 px-2 py-0.5 text-[11px] text-amber-200/90">
+            On-demand cProfile adds tracing overhead while active
+          </span>
 
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-500" />

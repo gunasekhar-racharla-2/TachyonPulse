@@ -76,7 +76,7 @@ export function AsyncAlertsPanel({
         non_blocking_tasks: 2,
         non_blocking_duration_ms: 80,
         blocking_tasks: 1,
-        blocking_duration_ms: 150,
+        blocking_duration_ms: 280,
         raise_sample_exception: true,
       });
       setActionMessage(
@@ -146,15 +146,23 @@ export function AsyncAlertsPanel({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={handleSimulateBlocker}
-              disabled={simRunning}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-300 transition hover:bg-amber-500/25 disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {simRunning ? "Simulating..." : "Simulate Loop Blocker"}
-            </button>
+            <div className="flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-950/20 px-2.5 py-1">
+              <span
+                className="rounded bg-amber-500/20 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-200"
+                title="Injects a controlled synthetic blocker & sample error into the local FastAPI event loop for verification."
+              >
+                SANDBOX TEST TOOL
+              </span>
+              <button
+                type="button"
+                onClick={handleSimulateBlocker}
+                disabled={simRunning}
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/30 disabled:opacity-50"
+              >
+                <Play className="h-3.5 w-3.5" />
+                {simRunning ? "Simulating..." : "Simulate Loop Blocker"}
+              </button>
+            </div>
           </div>
         </div>
 

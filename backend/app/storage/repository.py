@@ -18,6 +18,7 @@ from app.models.schemas import (
     MetricRecord,
     SessionResponse,
     SnapshotResponse,
+    WatchTargetResponse,
 )
 from app.storage.database import SQLiteDatabase
 
@@ -800,4 +801,114 @@ class ProfilerRepository:
             snapshot_id=row["snapshot_id"],
             capabilities=json.loads(row["capabilities_json"]),
             details=json.loads(row["details_json"]),
+        )
+
+    # -----------------------------------------------------------------------
+    # Persistent Watchdog Targets
+    # -----------------------------------------------------------------------
+
+    def save_watch_target(self, target: WatchTargetResponse) -> None:
+        """Insert or update a persisted watchdog target in SQLite."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        last_checked_iso = target.last_checked_at.isoformat() if target.last_checked_at else None
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """
+                INSERT INTO watch_targets (
+                    id, name, pid, health_url, check_interval_ms, timeout_ms, cooldown_sec,
+                    failure_threshold, check_event_loop, enabled, consecutive_failures,
+                    last_checked_at, last_status, last_latency_ms, last_error,
+                    active_incident_id, created_at, updated_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    pid = excluded.pid,
+                    health_url = excluded.health_url,
+                    check_interval_ms = excluded.check_interval_ms,
+                    timeout_ms = excluded.timeout_ms,
+                    cooldown_sec = excluded.cooldown_sec,
+                    failure_threshold = excluded.failure_threshold,
+                    check_event_loop = excluded.check_event_loop,
+                    enabled = excluded.enabled,
+                    consecutive_failures = excluded.consecutive_failures,
+                    last_checked_at = excluded.last_checked_at,
+                    last_status = excluded.last_status,
+                    last_latency_ms = excluded.last_latency_ms,
+                    last_error = excluded.last_error,
+                    active_incident_id = excluded.active_incident_id,
+                    updated_at = excluded.updated_at
+                """,
+                (
+                    target.id,
+                    target.name,
+                    target.pid,
+                    target.health_url,
+                    target.check_interval_ms,
+                    target.timeout_ms,
+                    target.cooldown_sec,
+                    target.failure_threshold,
+                    1 if target.check_event_loop else 0,
+                    1 if target.enabled else 0,
+                    target.consecutive_failures,
+                    last_checked_iso,
+                    target.last_status,
+                    target.last_latency_ms,
+                    target.last_error,
+                    target.active_incident_id,
+                    now_iso,
+                    now_iso,
+                ),
+            )
+
+        self._db.run_in_tx(_op)
+
+    def list_watch_targets(self, *, limit: int = 200) -> list[WatchTargetResponse]:
+        """Return persisted watchdog targets ordered by registration time."""
+        bounded_limit = max(1, min(limit, 500))
+
+        def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            return conn.execute(
+                """
+                SELECT * FROM watch_targets
+                ORDER BY created_at ASC
+                LIMIT ?
+                """,
+                (bounded_limit,),
+            ).fetchall()
+
+        rows = self._db.run_in_tx(_op)
+        return [self._row_to_watch_target(r) for r in rows]
+
+    def delete_watch_target(self, target_id: str) -> bool:
+        """Delete a persisted watchdog target by ID."""
+
+        def _op(conn: sqlite3.Connection) -> bool:
+            cursor = conn.execute("DELETE FROM watch_targets WHERE id = ?", (target_id,))
+            return int(cursor.rowcount) > 0
+
+        return self._db.run_in_tx(_op)
+
+    @classmethod
+    def _row_to_watch_target(cls, row: sqlite3.Row) -> WatchTargetResponse:
+        return WatchTargetResponse(
+            id=row["id"],
+            name=row["name"],
+            pid=int(row["pid"]) if row["pid"] is not None else None,
+            health_url=row["health_url"],
+            check_interval_ms=int(row["check_interval_ms"]),
+            timeout_ms=int(row["timeout_ms"]),
+            cooldown_sec=float(row["cooldown_sec"]),
+            failure_threshold=int(row["failure_threshold"]),
+            check_event_loop=bool(row["check_event_loop"]),
+            enabled=bool(row["enabled"]),
+            consecutive_failures=int(row["consecutive_failures"]),
+            last_checked_at=cls._parse_dt(row["last_checked_at"]),
+            last_status=row["last_status"],
+            last_latency_ms=(
+                float(row["last_latency_ms"]) if row["last_latency_ms"] is not None else None
+            ),
+            last_error=row["last_error"],
+            active_incident_id=row["active_incident_id"],
         )

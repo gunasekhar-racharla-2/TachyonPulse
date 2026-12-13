@@ -23,6 +23,7 @@ from app.core.exceptions import (
     ProcessNotFoundError,
     ProfilerValidationError,
     ResourceNotFoundError,
+    StorageError,
 )
 from app.models.schemas import (
     HealthCheckResult,
@@ -111,6 +112,64 @@ class HungProcessMonitor:
         self._stop_event = asyncio.Event()
         self._wake_event = asyncio.Event()
 
+    def restore_targets(self) -> int:
+        """Load persisted watch targets from SQLite and reconcile stale incident links."""
+        try:
+            persisted = self._repo.list_watch_targets(limit=self._settings.watchdog_max_targets)
+        except StorageError:
+            logger.exception("Failed to load persisted watch targets from SQLite.")
+            return 0
+
+        restored = 0
+        for item in persisted:
+            if item.id in self._targets:
+                continue
+            if item.pid is None and not item.health_url:
+                logger.warning("Skipping invalid persisted watch target '%s': missing pid and url.", item.id)
+                continue
+            if item.pid is not None and item.pid <= 0:
+                logger.warning("Skipping invalid persisted watch target '%s': invalid pid %s.", item.id, item.pid)
+                continue
+            if item.health_url is not None:
+                parsed = urlparse(item.health_url)
+                if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                    logger.warning("Skipping invalid persisted watch target '%s': invalid url.", item.id)
+                    continue
+
+            active_incident_id = item.active_incident_id
+            if active_incident_id is not None:
+                try:
+                    inc = self._repo.get_incident(active_incident_id)
+                    if inc.status == "recovered":
+                        active_incident_id = None
+                except (ResourceNotFoundError, StorageError):
+                    active_incident_id = None
+
+            self._targets[item.id] = _WatchTargetState(
+                id=item.id,
+                name=item.name,
+                pid=item.pid,
+                health_url=item.health_url,
+                check_interval_ms=item.check_interval_ms,
+                timeout_ms=item.timeout_ms,
+                cooldown_sec=item.cooldown_sec,
+                failure_threshold=item.failure_threshold,
+                check_event_loop=item.check_event_loop,
+                enabled=item.enabled,
+                consecutive_failures=item.consecutive_failures,
+                last_checked_at=item.last_checked_at,
+                last_checked_mono=0.0,
+                last_status=item.last_status,
+                last_latency_ms=item.last_latency_ms,
+                last_error=item.last_error,
+                active_incident_id=active_incident_id,
+            )
+            restored += 1
+
+        if restored:
+            logger.info("Restored %d persisted watch target(s) from SQLite.", restored)
+        return restored
+
     def start(self) -> None:
         """Start the background watchdog loop when enabled."""
         if not self._settings.watchdog_enabled:
@@ -167,8 +226,10 @@ class HungProcessMonitor:
             enabled=request.enabled,
         )
         self._targets[target_id] = state
+        schema = state.to_schema()
+        self._repo.save_watch_target(schema)
         self._wake_event.set()
-        return state.to_schema()
+        return schema
 
     def list_targets(self) -> list[WatchTargetResponse]:
         return [t.to_schema() for t in self._targets.values()]
@@ -180,6 +241,13 @@ class HungProcessMonitor:
                 details={"target_id": target_id},
             )
         self._targets.pop(target_id, None)
+        self._repo.delete_watch_target(target_id)
+
+    def _persist_target_state_safe(self, snapshot: WatchTargetResponse) -> None:
+        try:
+            self._repo.save_watch_target(snapshot)
+        except StorageError:
+            logger.debug("Skipping target state persistence while database is unavailable.")
 
     async def check_target_now(self, target_id: str) -> HealthCheckResult:
         """Execute a bounded health probe immediately for a registered watch target."""
@@ -319,6 +387,7 @@ class HungProcessMonitor:
                         pass
                     target.active_incident_id = None
 
+                await asyncio.to_thread(self._persist_target_state_safe, target.to_schema())
                 return HealthCheckResult(
                     target_id=target.id,
                     checked_at=checked_at,
@@ -338,6 +407,7 @@ class HungProcessMonitor:
             target.last_status = self._map_target_status(failure_kind)
 
             if target.consecutive_failures < target.failure_threshold:
+                await asyncio.to_thread(self._persist_target_state_safe, target.to_schema())
                 return HealthCheckResult(
                     target_id=target.id,
                     checked_at=checked_at,
@@ -363,6 +433,7 @@ class HungProcessMonitor:
                 process_access_denied=process_access_denied,
             )
 
+            await asyncio.to_thread(self._persist_target_state_safe, target.to_schema())
             return HealthCheckResult(
                 target_id=target.id,
                 checked_at=checked_at,

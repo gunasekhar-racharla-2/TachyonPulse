@@ -1,12 +1,49 @@
-import { ChevronDown, ChevronRight, Cpu, Search, ShieldAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Cpu, Search, ShieldAlert } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { ThreadMetricsSnapshot } from "../types/telemetry";
+import type { ThreadDumpEntry, ThreadMetricsSnapshot } from "../types/telemetry";
 import { formatDurationSeconds, formatMs, shortFilePath } from "../utils/formatters";
 
 interface ThreadDiagnosticsPanelProps {
   threadMetrics: ThreadMetricsSnapshot | null;
   isCurrentProcess: boolean;
   unavailableReason?: string;
+}
+
+type ThreadActivityState = "active" | "idle" | "no_frames";
+
+function classifyThreadActivity(dump: ThreadDumpEntry | undefined): ThreadActivityState {
+  if (!dump || dump.frames.length === 0) {
+    return "no_frames";
+  }
+  const leaf = dump.frames[dump.frames.length - 1];
+  const fileLower = leaf.filename.toLowerCase().replace(/\\/g, "/");
+  const fnLower = leaf.function.toLowerCase();
+  const isStdlibWaitFile =
+    fileLower.includes("/selectors.py") ||
+    fileLower.includes("/threading.py") ||
+    fileLower.includes("/queue.py") ||
+    fileLower.includes("/concurrent/futures/") ||
+    fileLower.includes("/asyncio/") ||
+    fileLower.includes("/socketserver.py");
+  const isWaitFn =
+    fnLower === "wait" ||
+    fnLower === "_wait_for_tstate_lock" ||
+    fnLower === "select" ||
+    fnLower === "_poll" ||
+    fnLower === "poll" ||
+    fnLower === "_worker";
+  return isStdlibWaitFile && isWaitFn ? "idle" : "active";
+}
+
+function formatStackForCopy(name: string, ident: number | null, dump: ThreadDumpEntry): string {
+  const header = `${name} (ident=${ident ?? "unknown"}, daemon=${dump.daemon})`;
+  const lines = dump.frames.map(
+    (frame, idx) =>
+      `  #${idx} ${frame.function}() at ${frame.filename}:${frame.lineno}${
+        frame.code_line ? `\n      ${frame.code_line}` : ""
+      }`,
+  );
+  return [header, ...lines].join("\n");
 }
 
 export function ThreadDiagnosticsPanel({
@@ -16,6 +53,7 @@ export function ThreadDiagnosticsPanel({
 }: ThreadDiagnosticsPanelProps) {
   const [search, setSearch] = useState("");
   const [expandedIdents, setExpandedIdents] = useState<Record<number, boolean>>({});
+  const [copiedIdent, setCopiedIdent] = useState<number | null>(null);
 
   const dumpByIdent = useMemo(() => {
     const map = new Map<number, ThreadMetricsSnapshot["thread_dumps"][number]>();
@@ -32,16 +70,44 @@ export function ThreadDiagnosticsPanel({
       return [];
     }
     const q = search.trim().toLowerCase();
-    if (!q) {
-      return threadMetrics.threads;
+    const list = !q
+      ? [...threadMetrics.threads]
+      : threadMetrics.threads.filter(
+          (t) =>
+            t.name.toLowerCase().includes(q) ||
+            String(t.ident ?? "").includes(q) ||
+            String(t.native_id ?? "").includes(q),
+        );
+
+    const priority: Record<ThreadActivityState, number> = {
+      active: 0,
+      idle: 1,
+      no_frames: 2,
+    };
+    list.sort((a, b) => {
+      const aState = classifyThreadActivity(
+        a.ident !== null ? dumpByIdent.get(a.ident) : undefined,
+      );
+      const bState = classifyThreadActivity(
+        b.ident !== null ? dumpByIdent.get(b.ident) : undefined,
+      );
+      return priority[aState] - priority[bState];
+    });
+    return list;
+  }, [threadMetrics, search, dumpByIdent]);
+
+  const handleCopyStack = async (name: string, ident: number, dump: ThreadDumpEntry) => {
+    const text = formatStackForCopy(name, ident, dump);
+    try {
+      await navigator.clipboard?.writeText(text);
+      setCopiedIdent(ident);
+      window.setTimeout(() => {
+        setCopiedIdent((prev) => (prev === ident ? null : prev));
+      }, 2000);
+    } catch {
+      // Ignore clipboard write errors in restricted environments.
     }
-    return threadMetrics.threads.filter(
-      (t) =>
-        t.name.toLowerCase().includes(q) ||
-        String(t.ident ?? "").includes(q) ||
-        String(t.native_id ?? "").includes(q),
-    );
-  }, [threadMetrics, search]);
+  };
 
   const toggleThread = (ident: number | null) => {
     if (ident === null) {
@@ -118,6 +184,7 @@ export function ThreadDiagnosticsPanel({
           {filteredThreads.map((thread) => {
             const ident = thread.ident ?? -1;
             const dump = thread.ident !== null ? dumpByIdent.get(thread.ident) : undefined;
+            const activity = classifyThreadActivity(dump);
             const isOpen = Boolean(expandedIdents[ident]);
 
             return (
@@ -152,6 +219,16 @@ export function ThreadDiagnosticsPanel({
                         daemon
                       </span>
                     )}
+                    {activity === "active" && (
+                      <span className="rounded border border-emerald-500/30 bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        active stack
+                      </span>
+                    )}
+                    {activity === "idle" && (
+                      <span className="rounded border border-slate-700 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+                        idle wait
+                      </span>
+                    )}
                   </div>
 
                   <div className="flex items-center gap-3 font-mono text-[11px] text-slate-400">
@@ -167,7 +244,27 @@ export function ThreadDiagnosticsPanel({
                         No Python stack frames captured for this thread.
                       </p>
                     ) : (
-                      <ol className="space-y-1.5 font-mono text-xs">
+                      <div className="space-y-2">
+                        <div className="flex justify-end">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyStack(thread.name, ident, dump)}
+                            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200"
+                          >
+                            {copiedIdent === ident ? (
+                              <>
+                                <Check className="h-3 w-3 text-emerald-400" />
+                                Copied Stack
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3 w-3" />
+                                Copy Stack
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <ol className="space-y-1.5 font-mono text-xs">
                         {dump.frames.map((frame, idx) => (
                           <li
                             key={`${frame.filename}-${frame.lineno}-${idx}`}
@@ -186,7 +283,8 @@ export function ThreadDiagnosticsPanel({
                             )}
                           </li>
                         ))}
-                      </ol>
+                        </ol>
+                      </div>
                     )}
                   </div>
                 )}

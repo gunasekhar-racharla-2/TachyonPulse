@@ -2,7 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AsyncAlertsPanel } from "../components/AsyncAlertsPanel";
 import { FlamegraphPanel } from "../components/FlamegraphPanel";
+import { MetricCards } from "../components/MetricCards";
+import { OnboardingBanner } from "../components/OnboardingBanner";
+import { ProcessSelectorPanel } from "../components/ProcessSelectorPanel";
 import { ThreadDiagnosticsPanel } from "../components/ThreadDiagnosticsPanel";
+import { App } from "../App";
 import { DashboardPage } from "../pages/DashboardPage";
 import type {
   AsyncMetricsSnapshot,
@@ -387,5 +391,213 @@ describe("TachyonPulse Dashboard & Components", () => {
 
     expect(screen.getByText("+142.5 ms lag")).toBeInTheDocument();
     expect(screen.getByText(/Simulated async exception/)).toBeInTheDocument();
+  });
+
+  it("distinguishes Windows venv launcher stubs from child worker PIDs and indicates CPU warmup", () => {
+    const hierarchy: ProcessSummary[] = [
+      {
+        pid: 5000,
+        ppid: 1,
+        name: "python.exe",
+        status: "running",
+        is_current_process: false,
+        accessible: true,
+        username: "dev",
+        cpu_percent: 0,
+        memory_rss_bytes: 3 * 1024 * 1024,
+        num_threads: 1,
+        create_time_epoch: 1700000000,
+        cmdline_preview: ".venv\\Scripts\\python.exe -m uvicorn app:app",
+        access_error: null,
+      },
+      {
+        pid: 5001,
+        ppid: 5000,
+        name: "python.exe",
+        status: "running",
+        is_current_process: false,
+        accessible: true,
+        username: "dev",
+        cpu_percent: 4.5,
+        memory_rss_bytes: 64 * 1024 * 1024,
+        num_threads: 5,
+        create_time_epoch: 1700000001,
+        cmdline_preview: ".venv\\Scripts\\python.exe -m uvicorn app:app",
+        access_error: null,
+      },
+    ];
+
+    render(
+      <>
+        <ProcessSelectorPanel
+          processes={hierarchy}
+          loading={false}
+          error={null}
+          selectedPid={5001}
+          currentServerPid={1001}
+          onSelectPid={vi.fn()}
+          onRefresh={vi.fn()}
+        />
+        <MetricCards
+          telemetry={{
+            ...sampleTelemetry,
+            target_pid: 5001,
+            is_current_process: false,
+            resources: {
+              ...sampleTelemetry.resources,
+              process: {
+                ...sampleTelemetry.resources.process,
+                pid: 5001,
+                cpu_percent: 0,
+                cpu_warmup: true,
+              },
+            },
+          }}
+        />
+      </>,
+    );
+
+    expect(screen.getByText("LAUNCHER")).toBeInTheDocument();
+    expect(screen.getByText("WORKER")).toBeInTheDocument();
+    expect(screen.getByText("Child of PID 5000")).toBeInTheDocument();
+    expect(screen.getByText("Spawns PID 5001")).toBeInTheDocument();
+    expect(screen.getByText("Warming up")).toBeInTheDocument();
+  });
+
+  it("renders OnboardingBanner, sandbox simulator badge, and supports dismiss/restore", () => {
+    window.localStorage.clear();
+    const onSelectTab = vi.fn();
+    const onNavigateView = vi.fn();
+
+    render(
+      <>
+        <OnboardingBanner onSelectTab={onSelectTab} onNavigateView={onNavigateView} />
+        <AsyncAlertsPanel asyncMetrics={sampleAsync} isCurrentProcess={true} />
+      </>,
+    );
+
+    expect(screen.getByText("Getting Started with TachyonPulse Profiling")).toBeInTheDocument();
+    expect(screen.getByText("Mode A: In-Process Runtime Profiling")).toBeInTheDocument();
+    expect(screen.getByText("Mode B: External Python PID Monitoring")).toBeInTheDocument();
+    expect(screen.getByText("SANDBOX TEST TOOL")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText(/4\. Compare Baseline vs\. Fix/i));
+    expect(onNavigateView).toHaveBeenCalledWith("differential");
+
+    fireEvent.click(screen.getByRole("button", { name: /Dismiss quickstart guide/i }));
+    expect(screen.getByText("Show Quickstart Guide")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Show Quickstart Guide"));
+    expect(screen.getByText("Getting Started with TachyonPulse Profiling")).toBeInTheDocument();
+  });
+
+  it("sorts active threads ahead of idle waits, supports Copy Stack, and discloses cProfile overhead", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    const mixedThreads: ThreadMetricsSnapshot = {
+      ...sampleThreads,
+      active_thread_count: 2,
+      threads: [
+        {
+          ident: 10,
+          native_id: 100,
+          name: "IdlePoolWorker",
+          daemon: true,
+          is_alive: true,
+          first_seen_at: "2026-12-10T09:59:00Z",
+          last_seen_at: "2026-12-10T10:00:00Z",
+          observed_lifetime_seconds: 50,
+        },
+        {
+          ident: 20,
+          native_id: 200,
+          name: "ActiveAppWorker",
+          daemon: false,
+          is_alive: true,
+          first_seen_at: "2026-12-10T09:59:10Z",
+          last_seen_at: "2026-12-10T10:00:00Z",
+          observed_lifetime_seconds: 40,
+        },
+      ],
+      thread_dumps: [
+        {
+          ident: 10,
+          native_id: 100,
+          name: "IdlePoolWorker",
+          daemon: true,
+          is_alive: true,
+          frames: [
+            {
+              filename: "/usr/lib/python3.14/threading.py",
+              lineno: 359,
+              function: "wait",
+              code_line: "waiter.acquire()",
+            },
+          ],
+        },
+        {
+          ident: 20,
+          native_id: 200,
+          name: "ActiveAppWorker",
+          daemon: false,
+          is_alive: true,
+          frames: [
+            {
+              filename: "/app/orders.py",
+              lineno: 91,
+              function: "compute_invoice",
+              code_line: "return sum(items)",
+            },
+          ],
+        },
+      ],
+    };
+
+    render(
+      <>
+        <ThreadDiagnosticsPanel threadMetrics={mixedThreads} isCurrentProcess={true} />
+        <FlamegraphPanel liveFlamegraph={sampleFlamegraph} isCurrentProcess={true} />
+      </>,
+    );
+
+    expect(screen.getByText("active stack")).toBeInTheDocument();
+    expect(screen.getByText("idle wait")).toBeInTheDocument();
+    expect(
+      screen.getByText(/On-demand cProfile adds tracing overhead while active/i),
+    ).toBeInTheDocument();
+
+    const activeRow = screen.getByText("ActiveAppWorker");
+    const idleRow = screen.getByText("IdlePoolWorker");
+    expect(activeRow.compareDocumentPosition(idleRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    fireEvent.click(activeRow);
+    fireEvent.click(screen.getByRole("button", { name: /Copy Stack/i }));
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(expect.stringContaining("compute_invoice"));
+      expect(screen.getByText("Copied Stack")).toBeInTheDocument();
+    });
+  });
+
+  it("initializes and syncs dashboard view via ?view= query parameter", async () => {
+    window.history.replaceState(null, "", "/?view=differential");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(
+        screen.getByRole("heading", { name: /Differential Profiling/i }),
+      ).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Live Monitoring/i }));
+    expect(window.location.search).toContain("view=live");
+    window.history.replaceState(null, "", "/");
   });
 });

@@ -51,7 +51,15 @@ function fmtSigned(val: number | null, suffix = "", digits = 2): string {
   return `${sign}${val.toFixed(digits)}${suffix}`;
 }
 
-export function DifferentialProfilingPage() {
+interface DifferentialProfilingPageProps {
+  preselectedSessionId?: string | null;
+  onConsumePreselectedSession?: () => void;
+}
+
+export function DifferentialProfilingPage({
+  preselectedSessionId = null,
+  onConsumePreselectedSession,
+}: DifferentialProfilingPageProps = {}) {
   const [sessions, setSessions] = useState<SessionResponse[]>([]);
   const [history, setHistory] = useState<ComparisonSummaryResponse[]>([]);
   const [loadingInit, setLoadingInit] = useState(true);
@@ -106,6 +114,24 @@ export function DifferentialProfilingPage() {
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!preselectedSessionId || sessions.length === 0) {
+      return;
+    }
+    const exists = sessions.some((s) => s.id === preselectedSessionId);
+    if (!exists) {
+      return;
+    }
+    if (!baselineId || baselineId === preselectedSessionId) {
+      setBaselineId(preselectedSessionId);
+      const other = sessions.find((s) => s.id !== preselectedSessionId);
+      if (other) setComparisonId(other.id);
+    } else {
+      setComparisonId(preselectedSessionId);
+    }
+    onConsumePreselectedSession?.();
+  }, [preselectedSessionId, sessions, baselineId, onConsumePreselectedSession]);
 
   const handleRecordSampleSession = async () => {
     const label = newSessionName.trim() || `profile-session-${sessions.length + 1}`;

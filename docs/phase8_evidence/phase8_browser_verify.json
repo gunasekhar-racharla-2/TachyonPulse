@@ -1,0 +1,47 @@
+{
+  "checks": {
+    "onboarding_visible": true,
+    "threads_active_sort_and_copy": true,
+    "async_sandbox_and_coro_blockers": true,
+    "cprofile_overhead_warning_visible": true,
+    "watchdog_quickpick_and_probe": true,
+    "url_sync_reload_sessions_preserved": true,
+    "session_summary_and_export_links": true,
+    "session_html_report_rendered": true,
+    "sessions_to_differential_handoff": true,
+    "onboarding_dismiss_persisted": true,
+    "mobile_390_no_overflow": {
+      "live": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "innerWidth": 390,
+        "has_horizontal_overflow": false
+      },
+      "sessions": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "innerWidth": 390,
+        "has_horizontal_overflow": false
+      },
+      "differential": {
+        "scrollWidth": 390,
+        "clientWidth": 390,
+        "innerWidth": 390,
+        "has_horizontal_overflow": false
+      }
+    }
+  },
+  "screenshots": [
+    "docs/phase8_evidence/screenshots/after_01_onboarding_and_live.png",
+    "docs/phase8_evidence/screenshots/after_02_threads_active_sort.png",
+    "docs/phase8_evidence/screenshots/after_03_async_sandbox_and_blockers.png",
+    "docs/phase8_evidence/screenshots/after_04_incidents_quickpick.png",
+    "docs/phase8_evidence/screenshots/after_05_sessions_summary_export.png",
+    "docs/phase8_evidence/screenshots/after_06_session_html_export.png",
+    "docs/phase8_evidence/screenshots/after_07_differential_handoff.png",
+    "docs/phase8_evidence/screenshots/after_08_mobile_responsive.png"
+  ],
+  "console_errors": [],
+  "page_errors": [],
+  "failed_requests": []
+}

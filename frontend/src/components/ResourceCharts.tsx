@@ -17,23 +17,34 @@ interface ResourceChartsProps {
   history: TelemetryPoint[];
   lagThresholdMs: number | null;
   isCurrentProcess: boolean;
+  switchingToPid?: number | null;
 }
 
 export function ResourceCharts({
   history,
   lagThresholdMs,
   isCurrentProcess,
+  switchingToPid = null,
 }: ResourceChartsProps) {
   if (history.length === 0) {
     return (
       <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-8 text-center text-sm text-slate-400">
-        Waiting for live telemetry samples to plot CPU, memory, and event-loop charts...
+        {switchingToPid !== null
+          ? `Switching live telemetry stream to PID ${switchingToPid}...`
+          : "Waiting for live telemetry samples to plot CPU, memory, and event-loop charts..."}
       </div>
     );
   }
 
   return (
-    <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+    <div className="space-y-3">
+      {switchingToPid !== null && (
+        <div className="rounded-lg border border-cyan-500/30 bg-cyan-950/25 px-3 py-2 text-xs text-cyan-200">
+          Switching chart stream to <span className="font-mono font-semibold">PID {switchingToPid}</span>{" "}
+          — previous chart stays visible until the next telemetry sample arrives.
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
       {/* CPU Utilization Chart */}
       <div className="rounded-xl border border-slate-800/90 bg-slate-900/75 p-4">
         <div className="mb-3 flex items-center justify-between">
@@ -243,6 +254,7 @@ export function ResourceCharts({
             </LineChart>
           </ResponsiveContainer>
         </div>
+      </div>
       </div>
     </div>
   );

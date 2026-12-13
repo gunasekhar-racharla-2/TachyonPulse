@@ -80,6 +80,13 @@ async def test_two_real_sessions_with_cprofile_end_to_end(
     assert "TachyonPulse Differential Profiling Report" in report_resp.text
     assert "Real Session Comparison" in report_resp.text
 
+    # Findings for function regressions should include likely root-cause attribution.
+    fn_findings = [
+        f for f in diff["findings"] if f["id"].startswith(("fn-time-", "fn-added-", "fn-calls-"))
+    ]
+    if fn_findings:
+        assert any("Likely cause:" in f["description"] for f in fn_findings)
+
 
 async def test_regression_detection_thresholds_and_zero_baseline_safety(
     test_settings: Settings,
@@ -398,6 +405,28 @@ async def test_thread_dump_differential_fallback_and_empty_incompatible(
             assert body["function_comparison_available"] is False
             assert body["flamegraph_source"] == "thread_dumps"
             assert body["differential_flamegraph"] is not None
+
+
+def test_differential_root_cause_attribution() -> None:
+    from app.profiler.differential import _classify_regression_cause
+
+    cpu_key, cpu_desc = _classify_regression_cause(
+        self_delta_ms=90.0, cum_delta_ms=100.0, calls_pct=5.0
+    )
+    assert cpu_key == "cpu_self_time"
+    assert "CPU self-time" in cpu_desc
+
+    call_key, call_desc = _classify_regression_cause(
+        self_delta_ms=10.0, cum_delta_ms=50.0, calls_pct=120.0
+    )
+    assert call_key == "call_amplification"
+    assert "Call-count amplification" in call_desc
+
+    wait_key, wait_desc = _classify_regression_cause(
+        self_delta_ms=5.0, cum_delta_ms=150.0, calls_pct=0.0
+    )
+    assert wait_key == "downstream_wait"
+    assert "Downstream" in wait_desc
 
 
 def test_safe_pct_change_edge_cases() -> None:

@@ -122,3 +122,14 @@ flowchart LR
 | **Deep CPU profiling** | Gated / time-boxed `cProfile` | Provides exact call counts and inclusive/exclusive timings when needed, with zero idle cost. |
 | **Persistence engine** | SQLite (with WAL mode) | Zero external infrastructure dependencies, transactional durability, and fast local analytical queries. |
 | **Frontend charting** | Recharts + Tailwind CSS | Composable React-native charting primitives paired with rapid utility-first styling. |
+
+---
+
+## 6. Phase 8 Additions: Watchdog Persistence, External CPU Priming & Production Proxy Topology
+
+1. **Persistent Watchdog Registry (`watch_targets` Table):**
+   - Registered health targets persist in SQLite alongside `incidents` and `snapshots`. On lifespan startup, `HungProcessMonitor.restore_targets()` validates persisted records, reconciles stale `active_incident_id` references if resolved externally, safely skips malformed records, and resumes health probes for enabled targets across backend restarts.
+2. **Thread-Safe `psutil.Process` Priming & Warmup Disclosure:**
+   - `ResourceMonitor` maintains a lock-guarded bounded `OrderedDict` (`max 512`) of `(psutil.Process, create_time)` instances (`_primed_pids`) and `ExternalPidProfiler` maintains an analogous bounded process handle cache (`max 256`) alongside `ppid` hierarchy discovery. This preserves `psutil`'s internal per-process CPU counter baseline across non-blocking polls while annotating initial un-primed external samples with `cpu_warmup=True`.
+3. **Production Deployment Topology (Single-Worker + TLS Proxy):**
+   - Because `AsyncProfiler`, `ThreadProfiler`, and `HungProcessMonitor` inspect the local ASGI process event loop and maintain active watchdog loops, deploy FastAPI with `--workers 1` behind Nginx or Caddy terminating TLS and forwarding HTTP/1.1 WebSocket upgrades (`wss://`).

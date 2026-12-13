@@ -11,6 +11,7 @@ import weakref
 from collections import OrderedDict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal
 
 from app.models.schemas import (
@@ -69,6 +70,17 @@ def _extract_top_frame(task: asyncio.Task) -> StackFrame | None:
         )
     except Exception:
         return None
+
+
+def _format_suspected_task(tracked: _TrackedAsyncTask) -> str:
+    loc = (
+        f" @ {Path(tracked.current_frame.filename).name}:{tracked.current_frame.lineno}"
+        if tracked.current_frame is not None
+        else ""
+    )
+    if tracked.coro_name and tracked.coro_name != tracked.name:
+        return f"{tracked.name} ({tracked.coro_name}){loc}"
+    return f"{tracked.name}{loc}"
 
 
 class AsyncProfiler:
@@ -166,7 +178,7 @@ class AsyncProfiler:
 
             if lag_ms >= self._lag_threshold_ms:
                 suspected = [
-                    t.name
+                    _format_suspected_task(t)
                     for t in self._tasks.values()
                     if t.state == "pending" and t.name != "tachyon-async-lag-probe"
                 ][:20]

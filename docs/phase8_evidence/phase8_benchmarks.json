@@ -1,0 +1,264 @@
+{
+  "generated_at": "2026-12-13T15:56:51.810715+00:00",
+  "label": "phase8-post",
+  "environment": {
+    "python_version": "3.14.2",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "cpu_count_logical": 12,
+    "cpu_count_physical": 8,
+    "memory_total_gb": 15.64
+  },
+  "workload_parameters": {
+    "rounds": 3,
+    "requests_per_round": 900,
+    "concurrency": 8,
+    "session_sample_interval_ms": 1000,
+    "ws_interval_ms": 2000
+  },
+  "microbenchmarks": {
+    "async_scan_25_tasks_avg_ms": 0.3036,
+    "thread_snapshot_with_dumps_avg_ms": 0.5012,
+    "thread_snapshot_no_dumps_avg_ms": 0.0342,
+    "list_python_processes_avg_ms": 78.2068,
+    "get_process_metadata_avg_ms": 22.2209
+  },
+  "deterministic_asgi": {
+    "baseline": {
+      "mean_rps": 641.12,
+      "stdev_rps": 115.66,
+      "cv_rps_pct": 18.04,
+      "mean_latency_ms": 7.077
+    },
+    "tachyon_attached_with_session": {
+      "mean_rps": 679.44,
+      "stdev_rps": 64.71,
+      "cv_rps_pct": 9.52,
+      "mean_latency_ms": 6.403
+    },
+    "tachyon_active_cprofile": {
+      "mean_rps": 259.49,
+      "stdev_rps": 45.08,
+      "cv_rps_pct": 17.37,
+      "mean_latency_ms": 17.84
+    },
+    "attached_throughput_degradation_pct": -5.98,
+    "attached_within_2pct_target": true,
+    "cprofile_throughput_degradation_pct": 59.53
+  },
+  "scenarios": {
+    "baseline": {
+      "rounds": [
+        {
+          "requests": 900.0,
+          "elapsed_sec": 4.2653,
+          "rps": 211.0,
+          "avg_latency_ms": 36.293,
+          "p50_latency_ms": 32.139,
+          "p95_latency_ms": 71.062,
+          "p99_latency_ms": 108.318,
+          "server_cpu_percent": 33.38,
+          "server_rss_mb": 67.34
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.3999,
+          "rps": 264.72,
+          "avg_latency_ms": 28.855,
+          "p50_latency_ms": 25.764,
+          "p95_latency_ms": 58.368,
+          "p99_latency_ms": 90.381,
+          "server_cpu_percent": 36.32,
+          "server_rss_mb": 67.93
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 4.0512,
+          "rps": 222.15,
+          "avg_latency_ms": 34.354,
+          "p50_latency_ms": 29.502,
+          "p95_latency_ms": 68.143,
+          "p99_latency_ms": 124.649,
+          "server_cpu_percent": 33.93,
+          "server_rss_mb": 68.51
+        }
+      ],
+      "ws_frames_received": 0,
+      "summary": {
+        "mean_rps": 232.62,
+        "stdev_rps": 28.35,
+        "cv_rps_pct": 12.19,
+        "min_rps": 211.0,
+        "max_rps": 264.72,
+        "mean_avg_latency_ms": 33.167,
+        "mean_p50_ms": 29.135,
+        "mean_p95_ms": 65.858,
+        "mean_p99_ms": 107.783,
+        "mean_cpu_percent": 34.54,
+        "mean_rss_mb": 67.93
+      }
+    },
+    "tachyon_monitoring_attached": {
+      "rounds": [
+        {
+          "requests": 900.0,
+          "elapsed_sec": 5.1543,
+          "rps": 174.61,
+          "avg_latency_ms": 43.877,
+          "p50_latency_ms": 33.673,
+          "p95_latency_ms": 103.433,
+          "p99_latency_ms": 140.514,
+          "server_cpu_percent": 33.0,
+          "server_rss_mb": 70.75
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.6922,
+          "rps": 243.76,
+          "avg_latency_ms": 31.35,
+          "p50_latency_ms": 26.946,
+          "p95_latency_ms": 73.583,
+          "p99_latency_ms": 101.044,
+          "server_cpu_percent": 33.41,
+          "server_rss_mb": 71.3
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 4.0332,
+          "rps": 223.15,
+          "avg_latency_ms": 34.244,
+          "p50_latency_ms": 29.198,
+          "p95_latency_ms": 77.386,
+          "p99_latency_ms": 125.647,
+          "server_cpu_percent": 33.48,
+          "server_rss_mb": 71.89
+        }
+      ],
+      "ws_frames_received": 0,
+      "summary": {
+        "mean_rps": 213.84,
+        "stdev_rps": 35.5,
+        "cv_rps_pct": 16.6,
+        "min_rps": 174.61,
+        "max_rps": 243.76,
+        "mean_avg_latency_ms": 36.49,
+        "mean_p50_ms": 29.939,
+        "mean_p95_ms": 84.801,
+        "mean_p99_ms": 122.402,
+        "mean_cpu_percent": 33.3,
+        "mean_rss_mb": 71.31
+      }
+    },
+    "tachyon_with_websocket_stream": {
+      "rounds": [
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.185,
+          "rps": 282.58,
+          "avg_latency_ms": 26.975,
+          "p50_latency_ms": 27.142,
+          "p95_latency_ms": 41.784,
+          "p99_latency_ms": 58.04,
+          "server_cpu_percent": 34.89,
+          "server_rss_mb": 79.52
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.4413,
+          "rps": 261.53,
+          "avg_latency_ms": 29.231,
+          "p50_latency_ms": 28.153,
+          "p95_latency_ms": 52.102,
+          "p99_latency_ms": 68.689,
+          "server_cpu_percent": 38.33,
+          "server_rss_mb": 80.12
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.352,
+          "rps": 268.49,
+          "avg_latency_ms": 28.408,
+          "p50_latency_ms": 27.31,
+          "p95_latency_ms": 53.188,
+          "p99_latency_ms": 71.864,
+          "server_cpu_percent": 35.42,
+          "server_rss_mb": 80.93
+        }
+      ],
+      "ws_frames_received": 8,
+      "summary": {
+        "mean_rps": 270.87,
+        "stdev_rps": 10.72,
+        "cv_rps_pct": 3.96,
+        "min_rps": 261.53,
+        "max_rps": 282.58,
+        "mean_avg_latency_ms": 28.205,
+        "mean_p50_ms": 27.535,
+        "mean_p95_ms": 49.025,
+        "mean_p99_ms": 66.198,
+        "mean_cpu_percent": 36.21,
+        "mean_rss_mb": 80.19
+      }
+    },
+    "tachyon_active_cprofile_capture": {
+      "rounds": [
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.2969,
+          "rps": 272.98,
+          "avg_latency_ms": 27.932,
+          "p50_latency_ms": 26.743,
+          "p95_latency_ms": 50.304,
+          "p99_latency_ms": 70.614,
+          "server_cpu_percent": 41.64,
+          "server_rss_mb": 70.47
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.9693,
+          "rps": 226.74,
+          "avg_latency_ms": 33.702,
+          "p50_latency_ms": 30.765,
+          "p95_latency_ms": 70.055,
+          "p99_latency_ms": 115.39,
+          "server_cpu_percent": 46.51,
+          "server_rss_mb": 70.96
+        },
+        {
+          "requests": 900.0,
+          "elapsed_sec": 3.6411,
+          "rps": 247.18,
+          "avg_latency_ms": 30.919,
+          "p50_latency_ms": 29.787,
+          "p95_latency_ms": 57.279,
+          "p99_latency_ms": 90.433,
+          "server_cpu_percent": 46.0,
+          "server_rss_mb": 71.59
+        }
+      ],
+      "ws_frames_received": 0,
+      "summary": {
+        "mean_rps": 248.97,
+        "stdev_rps": 23.17,
+        "cv_rps_pct": 9.31,
+        "min_rps": 226.74,
+        "max_rps": 272.98,
+        "mean_avg_latency_ms": 30.851,
+        "mean_p50_ms": 29.098,
+        "mean_p95_ms": 59.213,
+        "mean_p99_ms": 92.146,
+        "mean_cpu_percent": 44.72,
+        "mean_rss_mb": 71.01
+      }
+    }
+  },
+  "comparisons": {
+    "attached_throughput_degradation_pct": 8.07,
+    "attached_within_2pct_target": false,
+    "attached_exceeds_noise_floor": false,
+    "attached_latency_delta_pct": 10.02,
+    "ws_throughput_degradation_pct": -16.44,
+    "ws_within_2pct_target": true,
+    "ws_exceeds_noise_floor": true,
+    "cprofile_throughput_degradation_pct": -7.03
+  }
+}

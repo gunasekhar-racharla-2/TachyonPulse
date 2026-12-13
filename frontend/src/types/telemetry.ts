@@ -38,6 +38,7 @@ export interface CapabilitiesResponse {
 
 export interface ProcessSummary {
   pid: number;
+  ppid?: number | null;
   name: string;
   status: string;
   is_current_process: boolean;
@@ -171,6 +172,7 @@ export interface ProcessResourceSnapshot {
   num_threads: number;
   uptime_seconds: number;
   open_handles_or_fds: number | null;
+  cpu_warmup?: boolean;
 }
 
 export interface ResourceMetricsSnapshot {
@@ -293,6 +295,7 @@ export interface MetricRecord {
 
 export interface SessionDetailResponse {
   session: SessionResponse;
+  summary?: SessionMetricSummary | null;
   recent_metrics: MetricRecord[];
   snapshots: SnapshotResponse[];
 }

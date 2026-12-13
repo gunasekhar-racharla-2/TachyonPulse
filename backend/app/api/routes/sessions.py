@@ -17,7 +17,11 @@ from app.models.schemas import (
     SnapshotCreateRequest,
     SnapshotResponse,
 )
-from app.profiler.report_html import render_diagnostic_snapshot_html_report
+from app.profiler.differential import summarize_session_from_storage
+from app.profiler.report_html import (
+    render_diagnostic_snapshot_html_report,
+    render_session_html_report,
+)
 
 router = APIRouter(tags=["sessions"])
 
@@ -54,21 +58,65 @@ async def get_session_detail(
     snapshots_limit: int = Query(default=25, ge=1, le=100),
     container: AppContainer = Depends(get_container),
 ) -> SessionDetailResponse:
-    session = await asyncio.to_thread(container.repository.get_session, session_id)
-    metrics = await asyncio.to_thread(
-        container.repository.list_metrics,
+    return await asyncio.to_thread(
+        _build_session_detail,
+        container,
         session_id,
-        limit=metrics_limit,
+        metrics_limit=metrics_limit,
+        snapshots_limit=snapshots_limit,
     )
-    snapshots = await asyncio.to_thread(
-        container.repository.list_snapshots,
-        session_id=session_id,
-        limit=snapshots_limit,
-    )
+
+
+def _build_session_detail(
+    container: AppContainer,
+    session_id: str,
+    *,
+    metrics_limit: int = 100,
+    snapshots_limit: int = 25,
+) -> SessionDetailResponse:
+    session = container.repository.get_session(session_id)
+    summary_metrics = container.repository.list_metrics(session_id, limit=1000)
+    summary_snapshots = container.repository.list_snapshots(session_id=session_id, limit=200)
+    summary = summarize_session_from_storage(session, summary_metrics, summary_snapshots)
     return SessionDetailResponse(
         session=session,
-        recent_metrics=metrics,
-        snapshots=snapshots,
+        summary=summary,
+        recent_metrics=summary_metrics[:metrics_limit],
+        snapshots=summary_snapshots[:snapshots_limit],
+    )
+
+
+@router.get(
+    "/sessions/{session_id}/export",
+    summary="Export profiling session summary, metrics, and snapshots as JSON or standalone HTML",
+)
+async def export_session_report(
+    session_id: str,
+    format: Literal["json", "html"] = Query(default="json"),
+    container: AppContainer = Depends(get_container),
+) -> Response:
+    detail = await asyncio.to_thread(
+        _build_session_detail,
+        container,
+        session_id,
+        metrics_limit=500,
+        snapshots_limit=100,
+    )
+    if format == "html":
+        html_body = render_session_html_report(detail)
+        return Response(
+            content=html_body,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="tachyonpulse-session-{session_id}.html"',
+            },
+        )
+    return Response(
+        content=detail.model_dump_json(indent=2),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="tachyonpulse-session-{session_id}.json"',
+        },
     )
 
 

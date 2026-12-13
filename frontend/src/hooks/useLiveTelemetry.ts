@@ -19,6 +19,7 @@ export interface LiveTelemetryState {
   reconnectAttempt: number;
   isPaused: boolean;
   selectedPid: number | null;
+  switchingToPid: number | null;
   intervalMs: number;
   selectPid: (pid: number | null) => void;
   setIntervalMs: (ms: number) => void;
@@ -36,6 +37,7 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
   const [selectedPid, setSelectedPid] = useState<number | null>(initialPid);
+  const [switchingToPid, setSwitchingToPid] = useState<number | null>(null);
   const [intervalMs, setIntervalMsState] = useState<number>(getDefaultWsIntervalMs);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -44,6 +46,7 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
   const pausedRef = useRef(false);
   const attemptRef = useRef(0);
   const selectedPidRef = useRef<number | null>(initialPid);
+  const pendingSwitchPidRef = useRef<number | null>(null);
   const intervalMsRef = useRef<number>(intervalMs);
 
   const clearReconnectTimer = useCallback(() => {
@@ -112,6 +115,14 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
           | { type: "pong"; timestamp: string };
 
         if (parsed.type === "telemetry") {
+          const isNewPidFrame =
+            pendingSwitchPidRef.current !== null &&
+            parsed.target_pid === pendingSwitchPidRef.current;
+          if (isNewPidFrame) {
+            pendingSwitchPidRef.current = null;
+            setSwitchingToPid(null);
+          }
+
           setTelemetry(parsed);
           setLastUpdatedAt(parsed.timestamp);
           setErrorMessage(null);
@@ -129,12 +140,17 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
           };
 
           setHistory((prev) => {
+            if (isNewPidFrame) {
+              return [point];
+            }
             const next = [...prev, point];
             return next.length > MAX_HISTORY_POINTS
               ? next.slice(next.length - MAX_HISTORY_POINTS)
               : next;
           });
         } else if (parsed.type === "error" || parsed.type === "shutdown") {
+          pendingSwitchPidRef.current = null;
+          setSwitchingToPid(null);
           setErrorMessage(`${parsed.code}: ${parsed.message}`);
           if (parsed.type === "shutdown") {
             setStatus("reconnecting");
@@ -183,9 +199,12 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
 
   const selectPid = useCallback(
     (pid: number | null) => {
+      if (selectedPidRef.current !== pid) {
+        pendingSwitchPidRef.current = pid;
+        setSwitchingToPid(pid);
+      }
       selectedPidRef.current = pid;
       setSelectedPid(pid);
-      setHistory([]);
       setErrorMessage(null);
 
       const ws = wsRef.current;
@@ -242,6 +261,7 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
     reconnectAttempt,
     isPaused,
     selectedPid,
+    switchingToPid,
     intervalMs,
     selectPid,
     setIntervalMs,
