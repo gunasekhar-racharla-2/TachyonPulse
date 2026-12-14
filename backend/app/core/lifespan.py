@@ -20,6 +20,7 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     container = build_container(settings)
     container.database.initialize()
+    container.auth_service.ensure_bootstrap_admin()
     container.async_profiler.start()
     container.watchdog.restore_targets()
     container.watchdog.start()

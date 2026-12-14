@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Any, Literal
 
@@ -688,6 +689,96 @@ class IncidentDetailResponse(BaseModel):
 class IncidentStatusUpdateRequest(BaseModel):
     status: IncidentStatus
     note: str | None = Field(default=None, max_length=500)
+
+
+UserRole = Literal["viewer", "operator", "admin"]
+_USERNAME_PATTERN = re.compile(r"^[a-zA-Z0-9_.-]{3,64}$")
+
+
+def _validate_username_value(value: Any) -> str:
+    cleaned = _strip_required_text(value)
+    if not isinstance(cleaned, str) or not _USERNAME_PATTERN.match(cleaned):
+        raise ValueError(
+            "Username must be 3-64 characters using only letters, digits, '.', '_', or '-'."
+        )
+    return cleaned.lower()
+
+
+def _validate_password_value(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Password cannot be blank.")
+    if len(value) < 8 or len(value) > 128:
+        raise ValueError("Password must be between 8 and 128 characters.")
+    return value
+
+
+class UserResponse(BaseModel):
+    id: str
+    username: str
+    role: UserRole
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class UserCreateRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=128)
+    role: UserRole = "operator"
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_username(cls, value: Any) -> str:
+        return _validate_username_value(value)
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def _clean_password(cls, value: Any) -> str:
+        return _validate_password_value(value)
+
+
+class BootstrapAdminRequest(BaseModel):
+    username: str = Field(..., min_length=3, max_length=64)
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_username(cls, value: Any) -> str:
+        return _validate_username_value(value)
+
+    @field_validator("password", mode="before")
+    @classmethod
+    def _clean_password(cls, value: Any) -> str:
+        return _validate_password_value(value)
+
+
+class LoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=128)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_username(cls, value: Any) -> str:
+        cleaned = _strip_required_text(value)
+        return cleaned.lower() if isinstance(cleaned, str) else cleaned
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int
+    expires_at: datetime
+    user: UserResponse
+
+
+class LogoutResponse(BaseModel):
+    revoked: bool
+    jti: str
+
+
+class UserStatusUpdateRequest(BaseModel):
+    is_active: bool | None = None
+    role: UserRole | None = None
 
 
 WsTelemetryMessage.model_rebuild()

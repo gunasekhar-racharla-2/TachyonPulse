@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from app.core.exceptions import ResourceNotFoundError
+from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.models.schemas import (
     ComparisonResultResponse,
     ComparisonSummaryResponse,
@@ -18,6 +18,8 @@ from app.models.schemas import (
     MetricRecord,
     SessionResponse,
     SnapshotResponse,
+    UserResponse,
+    UserRole,
     WatchTargetResponse,
 )
 from app.storage.database import SQLiteDatabase
@@ -911,4 +913,179 @@ class ProfilerRepository:
             ),
             last_error=row["last_error"],
             active_incident_id=row["active_incident_id"],
+        )
+
+    def create_user(
+        self,
+        *,
+        username: str,
+        password_hash: str,
+        role: UserRole = "operator",
+        is_active: bool = True,
+    ) -> UserResponse:
+        """Create a normalized user account in SQLite."""
+        user_id = uuid.uuid4().hex
+        now_iso = datetime.now(timezone.utc).isoformat()
+        normalized = username.strip().lower()
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO users (id, username, password_hash, role, is_active, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        normalized,
+                        password_hash,
+                        role,
+                        1 if is_active else 0,
+                        now_iso,
+                        now_iso,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                raise ConflictError(
+                    f"Username '{normalized}' already exists.",
+                    details={"username": normalized},
+                ) from exc
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            assert row is not None
+            return row
+
+        row = self._db.run_in_tx(_op)
+        return self._row_to_user(row)
+
+    def get_user_auth_record(self, username: str) -> tuple[UserResponse, str] | None:
+        """Return `(UserResponse, password_hash)` for authentication lookup, or None."""
+        normalized = username.strip().lower()
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row | None:
+            return conn.execute(
+                "SELECT * FROM users WHERE username = ?",
+                (normalized,),
+            ).fetchone()
+
+        row = self._db.run_in_tx(_op)
+        if row is None:
+            return None
+        return self._row_to_user(row), str(row["password_hash"])
+
+    def get_user_by_id(self, user_id: str) -> UserResponse:
+        """Return a user account by ID."""
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row | None:
+            return conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+        row = self._db.run_in_tx(_op)
+        if row is None:
+            raise ResourceNotFoundError(
+                f"User '{user_id}' was not found.",
+                details={"user_id": user_id},
+            )
+        return self._row_to_user(row)
+
+    def list_users(self, *, limit: int = 100) -> list[UserResponse]:
+        """List user accounts without exposing password hashes."""
+        bounded_limit = max(1, min(limit, 500))
+
+        def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            return conn.execute(
+                "SELECT * FROM users ORDER BY created_at ASC LIMIT ?",
+                (bounded_limit,),
+            ).fetchall()
+
+        return [self._row_to_user(r) for r in self._db.run_in_tx(_op)]
+
+    def count_users(self) -> int:
+        """Count total provisioned user accounts."""
+
+        def _op(conn: sqlite3.Connection) -> int:
+            row = conn.execute("SELECT COUNT(*) FROM users").fetchone()
+            return int(row[0]) if row else 0
+
+        return self._db.run_in_tx(_op)
+
+    def update_user(
+        self,
+        user_id: str,
+        *,
+        is_active: bool | None = None,
+        role: UserRole | None = None,
+    ) -> UserResponse:
+        """Update active state or role for a provisioned user account."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row | None:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+            if row is None:
+                return None
+            new_active = int(row["is_active"]) if is_active is None else (1 if is_active else 0)
+            new_role = str(row["role"]) if role is None else role
+            conn.execute(
+                """
+                UPDATE users
+                SET is_active = ?, role = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (new_active, new_role, now_iso, user_id),
+            )
+            return conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+
+        updated = self._db.run_in_tx(_op)
+        if updated is None:
+            raise ResourceNotFoundError(
+                f"User '{user_id}' was not found.",
+                details={"user_id": user_id},
+            )
+        return self._row_to_user(updated)
+
+    def revoke_token(self, *, jti: str, user_id: str, expires_at: datetime) -> None:
+        """Persist a revoked token identifier until after its expiration timestamp."""
+        revoked_iso = datetime.now(timezone.utc).isoformat()
+        exp_iso = expires_at.isoformat()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO revoked_tokens (jti, user_id, expires_at, revoked_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (jti, user_id, exp_iso, revoked_iso),
+            )
+
+        self._db.run_in_tx(_op)
+
+    def is_token_revoked(self, jti: str) -> bool:
+        """Return True if a token identifier has been explicitly revoked."""
+
+        def _op(conn: sqlite3.Connection) -> bool:
+            row = conn.execute(
+                "SELECT 1 FROM revoked_tokens WHERE jti = ? LIMIT 1",
+                (jti,),
+            ).fetchone()
+            return row is not None
+
+        return self._db.run_in_tx(_op)
+
+    def prune_revoked_tokens(self, *, now: datetime | None = None) -> int:
+        """Remove expired token revocation entries to keep SQLite bounded."""
+        cutoff = (now or datetime.now(timezone.utc)).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> int:
+            cursor = conn.execute("DELETE FROM revoked_tokens WHERE expires_at <= ?", (cutoff,))
+            return int(cursor.rowcount)
+
+        return self._db.run_in_tx(_op)
+
+    @classmethod
+    def _row_to_user(cls, row: sqlite3.Row) -> UserResponse:
+        return UserResponse(
+            id=str(row["id"]),
+            username=str(row["username"]),
+            role=row["role"],
+            is_active=bool(row["is_active"]),
+            created_at=cls._parse_dt(row["created_at"]) or datetime.now(timezone.utc),
+            updated_at=cls._parse_dt(row["updated_at"]) or datetime.now(timezone.utc),
         )

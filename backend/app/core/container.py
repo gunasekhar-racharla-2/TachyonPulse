@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
+from app.auth.service import AuthService
 from app.core.config import Settings
 from app.core.session_manager import SessionManager
 from app.core.ws_manager import LiveStreamManager
@@ -38,6 +39,7 @@ class AppContainer:
     session_manager: SessionManager
     ws_manager: LiveStreamManager
     watchdog: HungProcessMonitor
+    auth_service: AuthService
 
 
 def build_container(settings: Settings) -> AppContainer:
@@ -84,6 +86,7 @@ def build_container(settings: Settings) -> AppContainer:
         async_profiler=async_profiler,
         thread_profiler=thread_profiler,
     )
+    auth_service = AuthService(settings=settings, repository=repository)
     return AppContainer(
         settings=settings,
         started_monotonic=started_monotonic,
@@ -99,4 +102,5 @@ def build_container(settings: Settings) -> AppContainer:
         session_manager=session_manager,
         ws_manager=ws_manager,
         watchdog=watchdog,
+        auth_service=auth_service,
     )

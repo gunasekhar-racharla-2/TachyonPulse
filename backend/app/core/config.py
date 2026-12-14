@@ -31,6 +31,11 @@ class Settings(BaseSettings):
 
     host: str = "127.0.0.1"
     port: int = Field(default=8000, ge=1, le=65535)
+    auth_mode: Literal["required", "local_dev_bypass"] = "required"
+    auth_secret_key: str | None = Field(default=None, min_length=16)
+    auth_token_ttl_seconds: int = Field(default=3600, ge=60, le=86400)
+    auth_bootstrap_admin_username: str | None = None
+    auth_bootstrap_admin_password: str | None = None
     cors_origins: list[str] = Field(
         default_factory=lambda: [
             "http://localhost:5173",
@@ -95,6 +100,24 @@ class Settings(BaseSettings):
         if self.db_path == ":memory:":
             return ":memory:"
         return Path(self.db_path)
+
+    def validate_security_configuration(self) -> None:
+        """Enforce fail-closed auth configuration invariants on startup."""
+        loopback_hosts = {"127.0.0.1", "localhost", "::1"}
+        if self.auth_mode != "required":
+            if self.environment == "production":
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_AUTH_MODE must be 'required' in production."
+                )
+            if self.host.strip().lower() not in loopback_hosts:
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_AUTH_MODE='local_dev_bypass' is forbidden "
+                    f"when binding to non-loopback host '{self.host}'."
+                )
+        if self.environment == "production" and not (self.auth_secret_key and self.auth_secret_key.strip()):
+            raise RuntimeError(
+                "Unsafe configuration: TACHYON_AUTH_SECRET_KEY must be set explicitly in production."
+            )
 
 
 @lru_cache(maxsize=1)

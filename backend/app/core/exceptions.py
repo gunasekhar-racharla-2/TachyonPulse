@@ -71,6 +71,21 @@ class ProfilerValidationError(TachyonError):
     error_code = "profiler_validation_error"
 
 
+class AuthenticationError(TachyonError):
+    status_code = status.HTTP_401_UNAUTHORIZED
+    error_code = "authentication_required"
+
+
+class AuthorizationError(TachyonError):
+    status_code = status.HTTP_403_FORBIDDEN
+    error_code = "authorization_denied"
+
+
+class ConflictError(TachyonError):
+    status_code = status.HTTP_409_CONFLICT
+    error_code = "conflict_error"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach structured exception handlers to the FastAPI instance."""
 
@@ -83,8 +98,10 @@ def register_exception_handlers(app: FastAPI) -> None:
             exc.message,
             extra={"error_code": exc.error_code, "details": exc.details},
         )
+        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == status.HTTP_401_UNAUTHORIZED else None
         return JSONResponse(
             status_code=exc.status_code,
+            headers=headers,
             content={
                 "error": {
                     "code": exc.error_code,

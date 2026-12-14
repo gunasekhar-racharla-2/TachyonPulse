@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.routes import comparisons, health, incidents, processes, profilers, sessions, ws
+from app.api.routes import auth, comparisons, health, incidents, processes, profilers, sessions, ws
 
 api_router = APIRouter(prefix="/api/v1")
+api_router.include_router(auth.router)
 api_router.include_router(health.router)
 api_router.include_router(processes.router)
 api_router.include_router(profilers.router)

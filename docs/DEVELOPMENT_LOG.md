@@ -288,3 +288,22 @@ Completed full 14-area product audit (`docs/PRODUCT_AUDIT.md`) and prioritized i
 - **Live Restart & Browser E2E Verification:** Verified real SQLite persistence across two separate spawned Uvicorn processes (`verify_phase8_live.py`), and verified live Playwright Chromium E2E workflows, `?view=sessions` reload persistence, downloadable HTML session export rendering, mobile `390x844` zero-overflow layout, and `0` console/page/HTTP errors (`verify_phase8_browser.py` + `8` screenshots under `docs/phase8_evidence/screenshots/`).
 - **Phase 8 Overhead Benchmarks (`run_benchmarks.py --label phase8-post --rounds 3 --requests 900`):** Deterministic ASGI `1000 ms` sampling averaged `679.44 RPS` (CV `9.52%`) vs. `641.12 RPS` baseline (CV `18.04%`), a `+5.98%` positive throughput difference (`-5.98%` algebraic degradation within scheduling noise); active `cProfile` caused `+59.53%` throughput degradation (`259.49 RPS`). Multi-round live Uvicorn `with_ws` averaged `270.87 RPS` (`-16.44%` computed degradation within Windows scheduling noise; server CPU `36.21%` vs. `34.54%`, RSS `80.19 MB`). Universal `< 2%` overhead is **not** claimed when active tracing or high-frequency persistence is enabled.
 
+---
+
+## 2026-12-14 — Phase 9 QA & Phase 10 Day 1: CSWSH Fix and Authentication Foundation
+
+### Summary
+Completed Phase 9 isolated Customer QA (70 dynamic checks across Chrome, Edge, negative/recovery, security, load/soak, and end-to-end customer demonstration: 67 passed, 0 failed post-fix, 2 blocked for unavailable Firefox/WebKit runtimes, 1 skipped for 30–60 min extended soak), fixed P1 WebSocket Cross-Site Hijacking (`DEF-P9-001` in `ws_manager.py`), produced the Phase 10 Threat Model & Security Architecture (`docs/PHASE10_THREAT_MODEL.md`, `docs/PHASE10_SECURITY_ARCHITECTURE.md`), and implemented **Phase 10 Day 1 Authentication Foundation**.
+
+### Phase 9 Security Fix & Phase 10 Day 1 Implemented Modules
+- **CSWSH Fix (`backend/app/core/ws_manager.py`, `backend/tests/test_websocket_streaming.py`):** Added `_is_origin_allowed()` before `websocket.accept()` rejecting untrusted browser `Origin` headers with WebSocket close code `1008` plus `test_websocket_origin_validation`.
+- **Day 1 Cryptographic Auth Foundation (`backend/app/auth/`):** Added `security.py` (`hashlib.scrypt` password hashing with random 16-byte salts, constant-time `hmac.compare_digest` verification, compact HMAC-SHA256 bearer tokens `tp1.<payload>.<sig>` with `exp` & `jti`) and `service.py` (`AuthService` handling env bootstrap admin, one-time API bootstrap, timing-safe login, active/revocation checks, and token revocation).
+- **SQLite Auth Storage (`backend/app/storage/database.py`, `repository.py`):** Added `users` (`viewer`, `operator`, `admin` roles) and `revoked_tokens` (`jti` + indexed `expires_at`) tables and repository operations (`ConflictError` on duplicate usernames).
+- **Config, Dependencies & Auth Routes (`config.py`, `container.py`, `lifespan.py`, `main.py`, `exceptions.py`, `schemas.py`, `dependencies.py`, `routes/auth.py`, `router.py`, `.env.example`):** Added fail-closed `validate_security_configuration()`, `AuthenticationError` (`401` + `WWW-Authenticate: Bearer`), `AuthorizationError` (`403`), `ConflictError` (`409`), `get_current_user` / `require_roles(...)`, and `/api/v1/auth/{bootstrap,login,logout,me,users}`.
+
+### Verified Results (Post-Final Edit)
+- **Backend (`pytest backend/tests -v`):** **52 passed, 1 warning in 14.02s** (`47` existing + `5` new `test_auth_day1.py` tests).
+- **Frontend (`npm test -- --run`):** **15 passed across 4 test files in 5.91s**.
+- **Frontend Production Build (`npm run build`):** Succeeded cleanly in `4.37s`.
+- **Report:** [`docs/PHASE10_DAY1_REPORT.md`](./PHASE10_DAY1_REPORT.md).
+

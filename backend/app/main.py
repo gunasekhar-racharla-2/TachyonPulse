@@ -17,6 +17,7 @@ from app.models.schemas import HealthResponse
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     resolved_settings = settings or get_settings()
+    resolved_settings.validate_security_configuration()
     configure_logging(resolved_settings.log_level)
 
     app = FastAPI(
