@@ -6,6 +6,11 @@ TachyonPulse is a Python 3.12+ runtime observability and profiling platform desi
 
 ---
 
+Project Overview
+
+TachyonPulse is a runtime observability and profiling platform built to monitor application performance. It provides real-time system metrics, async and thread profiling, performance comparisons, incident monitoring, and diagnostic reporting through a Python FastAPI backend and React dashboard.
+
+The project focuses on identifying performance bottlenecks, monitoring resource utilization, and helping developers investigate application issues efficiently.
 ## Project Status
 
 - **Project foundation:** Complete (`backend/`, `frontend/`, `docs/`, `.gitignore`).
