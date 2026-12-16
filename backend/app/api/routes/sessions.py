@@ -7,7 +7,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.dependencies import get_container
+from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
 from app.core.container import AppContainer
 from app.models.schemas import (
     MetricRecord,
@@ -16,6 +16,7 @@ from app.models.schemas import (
     SessionResponse,
     SnapshotCreateRequest,
     SnapshotResponse,
+    UserResponse,
 )
 from app.profiler.differential import summarize_session_from_storage
 from app.profiler.report_html import (
@@ -34,17 +35,26 @@ router = APIRouter(tags=["sessions"])
 )
 async def create_session(
     request: SessionCreateRequest,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionResponse:
-    return await container.session_manager.start_session(request)
+    create_owner, _ = resolve_owner_scope(caller, resource_label="sessions")
+    return await container.session_manager.start_session(request, owner_id=create_owner)
 
 
 @router.get("/sessions", response_model=list[SessionResponse], summary="List profiling sessions")
 async def list_sessions(
     limit: int = Query(default=50, ge=1, le=200),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[SessionResponse]:
-    return await asyncio.to_thread(container.repository.list_sessions, limit=limit)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
+    return await asyncio.to_thread(
+        container.repository.list_sessions,
+        limit=limit,
+        owner_id=filter_owner,
+    )
 
 
 @router.get(
@@ -56,14 +66,18 @@ async def get_session_detail(
     session_id: str,
     metrics_limit: int = Query(default=100, ge=1, le=500),
     snapshots_limit: int = Query(default=25, ge=1, le=100),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionDetailResponse:
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
     return await asyncio.to_thread(
         _build_session_detail,
         container,
         session_id,
         metrics_limit=metrics_limit,
         snapshots_limit=snapshots_limit,
+        owner_id=filter_owner,
     )
 
 
@@ -73,10 +87,13 @@ def _build_session_detail(
     *,
     metrics_limit: int = 100,
     snapshots_limit: int = 25,
+    owner_id: str | None = None,
 ) -> SessionDetailResponse:
-    session = container.repository.get_session(session_id)
-    summary_metrics = container.repository.list_metrics(session_id, limit=1000)
-    summary_snapshots = container.repository.list_snapshots(session_id=session_id, limit=200)
+    session = container.repository.get_session(session_id, owner_id=owner_id)
+    summary_metrics = container.repository.list_metrics(session_id, limit=1000, owner_id=owner_id)
+    summary_snapshots = container.repository.list_snapshots(
+        session_id=session_id, limit=200, owner_id=owner_id
+    )
     summary = summarize_session_from_storage(session, summary_metrics, summary_snapshots)
     return SessionDetailResponse(
         session=session,
@@ -93,14 +110,18 @@ def _build_session_detail(
 async def export_session_report(
     session_id: str,
     format: Literal["json", "html"] = Query(default="json"),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
     detail = await asyncio.to_thread(
         _build_session_detail,
         container,
         session_id,
         metrics_limit=500,
         snapshots_limit=100,
+        owner_id=filter_owner,
     )
     if format == "html":
         html_body = render_session_html_report(detail)
@@ -127,9 +148,12 @@ async def export_session_report(
 )
 async def stop_session(
     session_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionResponse:
-    return await container.session_manager.stop_session(session_id)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
+    return await container.session_manager.stop_session(session_id, owner_id=filter_owner)
 
 
 @router.get(
@@ -141,13 +165,17 @@ async def list_session_metrics(
     session_id: str,
     metric_type: Literal["resource", "async", "thread"] | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[MetricRecord]:
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
     return await asyncio.to_thread(
         container.repository.list_metrics,
         session_id,
         metric_type=metric_type,
         limit=limit,
+        owner_id=filter_owner,
     )
 
 
@@ -159,10 +187,16 @@ async def list_session_metrics(
 )
 async def create_snapshot(
     request: SnapshotCreateRequest | None = None,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SnapshotResponse:
     params = request or SnapshotCreateRequest()
-    return await container.session_manager.capture_snapshot(params)
+    create_owner, filter_owner = resolve_owner_scope(caller, resource_label="snapshots")
+    return await container.session_manager.capture_snapshot(
+        params,
+        owner_id=create_owner,
+        enforce_session_owner=filter_owner,
+    )
 
 
 @router.get("/snapshots", response_model=list[SnapshotResponse], summary="List persisted snapshots")
@@ -170,13 +204,17 @@ async def list_snapshots(
     session_id: str | None = Query(default=None),
     snapshot_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[SnapshotResponse]:
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
     return await asyncio.to_thread(
         container.repository.list_snapshots,
         session_id=session_id,
         snapshot_type=snapshot_type,
         limit=limit,
+        owner_id=filter_owner,
     )
 
 
@@ -187,9 +225,16 @@ async def list_snapshots(
 )
 async def get_snapshot(
     snapshot_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SnapshotResponse:
-    return await asyncio.to_thread(container.repository.get_snapshot, snapshot_id)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
+    return await asyncio.to_thread(
+        container.repository.get_snapshot,
+        snapshot_id,
+        owner_id=filter_owner,
+    )
 
 
 @router.get(
@@ -199,9 +244,16 @@ async def get_snapshot(
 async def export_snapshot(
     snapshot_id: str,
     format: Literal["json", "html"] = Query(default="json"),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
-    snapshot = await asyncio.to_thread(container.repository.get_snapshot, snapshot_id)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
+    snapshot = await asyncio.to_thread(
+        container.repository.get_snapshot,
+        snapshot_id,
+        owner_id=filter_owner,
+    )
     if format == "html":
         html_body = render_diagnostic_snapshot_html_report(snapshot)
         return Response(

@@ -10,11 +10,14 @@ from typing import Any, Literal
 
 from app.core.exceptions import ConflictError, ResourceNotFoundError
 from app.models.schemas import (
+    ApiKeyResponse,
     ComparisonResultResponse,
     ComparisonSummaryResponse,
     IncidentFailureKind,
     IncidentResponse,
     IncidentStatus,
+    LegacyClaimResponse,
+    LegacySummaryResponse,
     MetricRecord,
     SessionResponse,
     SnapshotResponse,
@@ -22,7 +25,7 @@ from app.models.schemas import (
     UserRole,
     WatchTargetResponse,
 )
-from app.storage.database import SQLiteDatabase
+from app.storage.database import LEGACY_UNOWNED_OWNER_ID, SQLiteDatabase
 
 
 class ProfilerRepository:
@@ -44,6 +47,7 @@ class ProfilerRepository:
         target_pid: int,
         sample_interval_ms: int,
         notes: str | None = None,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
     ) -> SessionResponse:
         session_id = uuid.uuid4().hex
         created_at = datetime.now(timezone.utc)
@@ -53,15 +57,16 @@ class ProfilerRepository:
             conn.execute(
                 """
                 INSERT INTO profiling_sessions
-                    (id, name, target_pid, status, sample_interval_ms, created_at, stopped_at, notes)
-                VALUES (?, ?, ?, 'active', ?, ?, NULL, ?)
+                    (id, owner_id, name, target_pid, status, sample_interval_ms, created_at, stopped_at, notes)
+                VALUES (?, ?, ?, ?, 'active', ?, ?, NULL, ?)
                 """,
-                (session_id, name, target_pid, sample_interval_ms, created_iso, notes),
+                (session_id, owner_id, name, target_pid, sample_interval_ms, created_iso, notes),
             )
 
         self._db.run_in_tx(_op)
         return SessionResponse(
             id=session_id,
+            owner_id=owner_id,
             name=name,
             target_pid=target_pid,
             status="active",
@@ -78,20 +83,13 @@ class ProfilerRepository:
         session_id: str,
         *,
         append_note: str | None = None,
+        owner_id: str | None = None,
     ) -> SessionResponse:
         stopped_at = datetime.now(timezone.utc)
         stopped_iso = stopped_at.isoformat()
 
         def _op(conn: sqlite3.Connection) -> sqlite3.Row:
-            row = conn.execute(
-                "SELECT * FROM profiling_sessions WHERE id = ?",
-                (session_id,),
-            ).fetchone()
-            if row is None:
-                raise ResourceNotFoundError(
-                    f"Profiling session '{session_id}' was not found.",
-                    details={"session_id": session_id},
-                )
+            row = self._fetch_session_row(conn, session_id, owner_id=owner_id)
             notes = row["notes"]
             if append_note:
                 notes = f"{notes}\n{append_note}".strip() if notes else append_note
@@ -105,22 +103,40 @@ class ProfilerRepository:
                 """,
                 (effective_stopped, notes, session_id),
             )
-            return self._fetch_session_row(conn, session_id)
+            return self._fetch_session_row(conn, session_id, owner_id=owner_id)
 
         updated = self._db.run_in_tx(_op)
         return self._row_to_session(updated)
 
-    def get_session(self, session_id: str) -> SessionResponse:
+    def get_session(self, session_id: str, *, owner_id: str | None = None) -> SessionResponse:
         def _op(conn: sqlite3.Connection) -> sqlite3.Row:
-            return self._fetch_session_row(conn, session_id)
+            return self._fetch_session_row(conn, session_id, owner_id=owner_id)
 
         row = self._db.run_in_tx(_op)
         return self._row_to_session(row)
 
-    def list_sessions(self, *, limit: int = 50) -> list[SessionResponse]:
+    def list_sessions(
+        self,
+        *,
+        limit: int = 50,
+        owner_id: str | None = None,
+    ) -> list[SessionResponse]:
         bounded_limit = max(1, min(limit, 200))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            if owner_id is not None:
+                return conn.execute(
+                    """
+                    SELECT s.*,
+                        (SELECT COUNT(*) FROM telemetry_metrics m WHERE m.session_id = s.id) AS metrics_count,
+                        (SELECT COUNT(*) FROM snapshots sn WHERE sn.session_id = s.id) AS snapshots_count
+                    FROM profiling_sessions s
+                    WHERE s.owner_id = ?
+                    ORDER BY s.created_at DESC
+                    LIMIT ?
+                    """,
+                    (owner_id, bounded_limit),
+                ).fetchall()
             return conn.execute(
                 """
                 SELECT s.*,
@@ -253,11 +269,12 @@ class ProfilerRepository:
         *,
         metric_type: Literal["resource", "async", "thread"] | None = None,
         limit: int = 200,
+        owner_id: str | None = None,
     ) -> list[MetricRecord]:
         bounded_limit = max(1, min(limit, 1000))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
-            self._fetch_session_row(conn, session_id)
+            self._fetch_session_row(conn, session_id, owner_id=owner_id)
             if metric_type is not None:
                 return conn.execute(
                     """
@@ -304,6 +321,8 @@ class ProfilerRepository:
         pid: int,
         metadata: dict[str, Any],
         payload: dict[str, Any],
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+        enforce_session_owner: str | None = None,
     ) -> SnapshotResponse:
         snapshot_id = uuid.uuid4().hex
         created_at = datetime.now(timezone.utc)
@@ -313,15 +332,16 @@ class ProfilerRepository:
 
         def _op(conn: sqlite3.Connection) -> None:
             if session_id is not None:
-                self._fetch_session_row(conn, session_id)
+                self._fetch_session_row(conn, session_id, owner_id=enforce_session_owner)
             conn.execute(
                 """
                 INSERT INTO snapshots
-                    (id, session_id, label, snapshot_type, created_at, pid, metadata_json, payload_json)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    (id, owner_id, session_id, label, snapshot_type, created_at, pid, metadata_json, payload_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     snapshot_id,
+                    owner_id,
                     session_id,
                     label,
                     snapshot_type,
@@ -335,6 +355,7 @@ class ProfilerRepository:
         self._db.run_in_tx(_op)
         return SnapshotResponse(
             id=snapshot_id,
+            owner_id=owner_id,
             session_id=session_id,
             label=label,
             snapshot_type=snapshot_type,
@@ -344,12 +365,18 @@ class ProfilerRepository:
             payload=payload,
         )
 
-    def get_snapshot(self, snapshot_id: str) -> SnapshotResponse:
+    def get_snapshot(self, snapshot_id: str, *, owner_id: str | None = None) -> SnapshotResponse:
         def _op(conn: sqlite3.Connection) -> sqlite3.Row:
-            row = conn.execute(
-                "SELECT * FROM snapshots WHERE id = ?",
-                (snapshot_id,),
-            ).fetchone()
+            if owner_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM snapshots WHERE id = ? AND owner_id = ?",
+                    (snapshot_id, owner_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM snapshots WHERE id = ?",
+                    (snapshot_id,),
+                ).fetchone()
             if row is None:
                 raise ResourceNotFoundError(
                     f"Snapshot '{snapshot_id}' was not found.",
@@ -366,12 +393,16 @@ class ProfilerRepository:
         session_id: str | None = None,
         snapshot_type: str | None = None,
         limit: int = 50,
+        owner_id: str | None = None,
     ) -> list[SnapshotResponse]:
         bounded_limit = max(1, min(limit, 200))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             clauses: list[str] = []
             params: list[Any] = []
+            if owner_id is not None:
+                clauses.append("owner_id = ?")
+                params.append(owner_id)
             if session_id is not None:
                 clauses.append("session_id = ?")
                 params.append(session_id)
@@ -416,17 +447,34 @@ class ProfilerRepository:
         return self._db.run_in_tx(_op)
 
     @staticmethod
-    def _fetch_session_row(conn: sqlite3.Connection, session_id: str) -> sqlite3.Row:
-        row = conn.execute(
-            """
-            SELECT s.*,
-                (SELECT COUNT(*) FROM telemetry_metrics m WHERE m.session_id = s.id) AS metrics_count,
-                (SELECT COUNT(*) FROM snapshots sn WHERE sn.session_id = s.id) AS snapshots_count
-            FROM profiling_sessions s
-            WHERE s.id = ?
-            """,
-            (session_id,),
-        ).fetchone()
+    def _fetch_session_row(
+        conn: sqlite3.Connection,
+        session_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> sqlite3.Row:
+        if owner_id is not None:
+            row = conn.execute(
+                """
+                SELECT s.*,
+                    (SELECT COUNT(*) FROM telemetry_metrics m WHERE m.session_id = s.id) AS metrics_count,
+                    (SELECT COUNT(*) FROM snapshots sn WHERE sn.session_id = s.id) AS snapshots_count
+                FROM profiling_sessions s
+                WHERE s.id = ? AND s.owner_id = ?
+                """,
+                (session_id, owner_id),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                """
+                SELECT s.*,
+                    (SELECT COUNT(*) FROM telemetry_metrics m WHERE m.session_id = s.id) AS metrics_count,
+                    (SELECT COUNT(*) FROM snapshots sn WHERE sn.session_id = s.id) AS snapshots_count
+                FROM profiling_sessions s
+                WHERE s.id = ?
+                """,
+                (session_id,),
+            ).fetchone()
         if row is None:
             raise ResourceNotFoundError(
                 f"Profiling session '{session_id}' was not found.",
@@ -436,8 +484,10 @@ class ProfilerRepository:
 
     @classmethod
     def _row_to_session(cls, row: sqlite3.Row) -> SessionResponse:
+        keys = row.keys()
         return SessionResponse(
             id=row["id"],
+            owner_id=str(row["owner_id"]) if "owner_id" in keys else LEGACY_UNOWNED_OWNER_ID,
             name=row["name"],
             target_pid=int(row["target_pid"]),
             status=row["status"],
@@ -445,14 +495,16 @@ class ProfilerRepository:
             created_at=datetime.fromisoformat(row["created_at"]),
             stopped_at=cls._parse_dt(row["stopped_at"]),
             notes=row["notes"],
-            metrics_count=int(row["metrics_count"]) if "metrics_count" in row.keys() else 0,
-            snapshots_count=int(row["snapshots_count"]) if "snapshots_count" in row.keys() else 0,
+            metrics_count=int(row["metrics_count"]) if "metrics_count" in keys else 0,
+            snapshots_count=int(row["snapshots_count"]) if "snapshots_count" in keys else 0,
         )
 
     @staticmethod
     def _row_to_snapshot(row: sqlite3.Row) -> SnapshotResponse:
+        keys = row.keys()
         return SnapshotResponse(
             id=row["id"],
+            owner_id=str(row["owner_id"]) if "owner_id" in keys else LEGACY_UNOWNED_OWNER_ID,
             session_id=row["session_id"],
             label=row["label"],
             snapshot_type=row["snapshot_type"],
@@ -462,25 +514,33 @@ class ProfilerRepository:
             payload=json.loads(row["payload_json"]),
         )
 
-    def save_comparison(self, result: ComparisonResultResponse) -> ComparisonResultResponse:
+    def save_comparison(
+        self,
+        result: ComparisonResultResponse,
+        *,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+        enforce_session_owner: str | None = None,
+    ) -> ComparisonResultResponse:
         """Persist a computed session comparison result in SQLite."""
+        result.owner_id = owner_id
         created_iso = result.created_at.isoformat()
         result_json = result.model_dump_json()
 
         def _op(conn: sqlite3.Connection) -> None:
-            self._fetch_session_row(conn, result.baseline_session_id)
-            self._fetch_session_row(conn, result.comparison_session_id)
+            self._fetch_session_row(conn, result.baseline_session_id, owner_id=enforce_session_owner)
+            self._fetch_session_row(conn, result.comparison_session_id, owner_id=enforce_session_owner)
             conn.execute(
                 """
                 INSERT INTO session_comparisons (
-                    id, name, baseline_session_id, comparison_session_id, created_at,
+                    id, owner_id, name, baseline_session_id, comparison_session_id, created_at,
                     compatibility_status, overall_status, regression_count, improvement_count,
                     result_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     result.id,
+                    owner_id,
                     result.name,
                     result.baseline_session_id,
                     result.comparison_session_id,
@@ -496,14 +556,25 @@ class ProfilerRepository:
         self._db.run_in_tx(_op)
         return result
 
-    def get_comparison(self, comparison_id: str) -> ComparisonResultResponse:
+    def get_comparison(
+        self,
+        comparison_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> ComparisonResultResponse:
         """Retrieve a full persisted comparison result by ID."""
 
         def _op(conn: sqlite3.Connection) -> sqlite3.Row:
-            row = conn.execute(
-                "SELECT * FROM session_comparisons WHERE id = ?",
-                (comparison_id,),
-            ).fetchone()
+            if owner_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM session_comparisons WHERE id = ? AND owner_id = ?",
+                    (comparison_id, owner_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM session_comparisons WHERE id = ?",
+                    (comparison_id,),
+                ).fetchone()
             if row is None:
                 raise ResourceNotFoundError(
                     f"Comparison '{comparison_id}' was not found.",
@@ -512,16 +583,36 @@ class ProfilerRepository:
             return row
 
         row = self._db.run_in_tx(_op)
-        return ComparisonResultResponse.model_validate_json(row["result_json"])
+        parsed = ComparisonResultResponse.model_validate_json(row["result_json"])
+        if "owner_id" in row.keys():
+            parsed.owner_id = str(row["owner_id"])
+        return parsed
 
-    def list_comparisons(self, *, limit: int = 50) -> list[ComparisonSummaryResponse]:
+    def list_comparisons(
+        self,
+        *,
+        limit: int = 50,
+        owner_id: str | None = None,
+    ) -> list[ComparisonSummaryResponse]:
         """List stored comparison metadata summaries newest-first."""
         bounded_limit = max(1, min(limit, 200))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            if owner_id is not None:
+                return conn.execute(
+                    """
+                    SELECT id, owner_id, name, baseline_session_id, comparison_session_id, created_at,
+                           compatibility_status, overall_status, regression_count, improvement_count
+                    FROM session_comparisons
+                    WHERE owner_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (owner_id, bounded_limit),
+                ).fetchall()
             return conn.execute(
                 """
-                SELECT id, name, baseline_session_id, comparison_session_id, created_at,
+                SELECT id, owner_id, name, baseline_session_id, comparison_session_id, created_at,
                        compatibility_status, overall_status, regression_count, improvement_count
                 FROM session_comparisons
                 ORDER BY created_at DESC
@@ -534,6 +625,7 @@ class ProfilerRepository:
         return [
             ComparisonSummaryResponse(
                 id=r["id"],
+                owner_id=str(r["owner_id"]) if "owner_id" in r.keys() else LEGACY_UNOWNED_OWNER_ID,
                 name=r["name"],
                 baseline_session_id=r["baseline_session_id"],
                 comparison_session_id=r["comparison_session_id"],
@@ -564,6 +656,7 @@ class ProfilerRepository:
         snapshot_id: str | None = None,
         capabilities: dict[str, Any] | None = None,
         details: dict[str, Any] | None = None,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
     ) -> IncidentResponse:
         incident_id = uuid.uuid4().hex
         now = datetime.now(timezone.utc)
@@ -575,14 +668,15 @@ class ProfilerRepository:
             conn.execute(
                 """
                 INSERT INTO incidents (
-                    id, target_id, target_name, pid, health_url, status, severity,
+                    id, owner_id, target_id, target_name, pid, health_url, status, severity,
                     failure_kind, detection_reason, detected_at, last_seen_at, recovered_at,
                     occurrence_count, snapshot_id, capabilities_json, details_json
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)
                 """,
                 (
                     incident_id,
+                    owner_id,
                     target_id,
                     target_name,
                     pid,
@@ -602,6 +696,7 @@ class ProfilerRepository:
         self._db.run_in_tx(_op)
         return IncidentResponse(
             id=incident_id,
+            owner_id=owner_id,
             target_id=target_id,
             target_name=target_name,
             pid=pid,
@@ -668,14 +763,21 @@ class ProfilerRepository:
         *,
         status: IncidentStatus,
         note: str | None = None,
+        owner_id: str | None = None,
     ) -> IncidentResponse:
         now_iso = datetime.now(timezone.utc).isoformat()
 
         def _op(conn: sqlite3.Connection) -> sqlite3.Row:
-            row = conn.execute(
-                "SELECT * FROM incidents WHERE id = ?",
-                (incident_id,),
-            ).fetchone()
+            if owner_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM incidents WHERE id = ? AND owner_id = ?",
+                    (incident_id, owner_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM incidents WHERE id = ?",
+                    (incident_id,),
+                ).fetchone()
             if row is None:
                 raise ResourceNotFoundError(
                     f"Incident '{incident_id}' was not found.",
@@ -709,12 +811,18 @@ class ProfilerRepository:
         updated = self._db.run_in_tx(_op)
         return self._row_to_incident(updated)
 
-    def get_incident(self, incident_id: str) -> IncidentResponse:
+    def get_incident(self, incident_id: str, *, owner_id: str | None = None) -> IncidentResponse:
         def _op(conn: sqlite3.Connection) -> sqlite3.Row:
-            row = conn.execute(
-                "SELECT * FROM incidents WHERE id = ?",
-                (incident_id,),
-            ).fetchone()
+            if owner_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM incidents WHERE id = ? AND owner_id = ?",
+                    (incident_id, owner_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM incidents WHERE id = ?",
+                    (incident_id,),
+                ).fetchone()
             if row is None:
                 raise ResourceNotFoundError(
                     f"Incident '{incident_id}' was not found.",
@@ -731,12 +839,16 @@ class ProfilerRepository:
         pid: int | None = None,
         search: str | None = None,
         limit: int = 50,
+        owner_id: str | None = None,
     ) -> list[IncidentResponse]:
         bounded_limit = max(1, min(limit, 200))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
             clauses: list[str] = []
             params: list[Any] = []
+            if owner_id is not None:
+                clauses.append("owner_id = ?")
+                params.append(owner_id)
             if status is not None:
                 clauses.append("status = ?")
                 params.append(status)
@@ -786,8 +898,10 @@ class ProfilerRepository:
 
     @classmethod
     def _row_to_incident(cls, row: sqlite3.Row) -> IncidentResponse:
+        keys = row.keys()
         return IncidentResponse(
             id=row["id"],
+            owner_id=str(row["owner_id"]) if "owner_id" in keys else LEGACY_UNOWNED_OWNER_ID,
             target_id=row["target_id"],
             target_name=row["target_name"],
             pid=int(row["pid"]) if row["pid"] is not None else None,
@@ -818,13 +932,14 @@ class ProfilerRepository:
             conn.execute(
                 """
                 INSERT INTO watch_targets (
-                    id, name, pid, health_url, check_interval_ms, timeout_ms, cooldown_sec,
+                    id, owner_id, name, pid, health_url, check_interval_ms, timeout_ms, cooldown_sec,
                     failure_threshold, check_event_loop, enabled, consecutive_failures,
                     last_checked_at, last_status, last_latency_ms, last_error,
                     active_incident_id, created_at, updated_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
+                    owner_id = excluded.owner_id,
                     name = excluded.name,
                     pid = excluded.pid,
                     health_url = excluded.health_url,
@@ -844,6 +959,7 @@ class ProfilerRepository:
                 """,
                 (
                     target.id,
+                    target.owner_id,
                     target.name,
                     target.pid,
                     target.health_url,
@@ -866,11 +982,26 @@ class ProfilerRepository:
 
         self._db.run_in_tx(_op)
 
-    def list_watch_targets(self, *, limit: int = 200) -> list[WatchTargetResponse]:
+    def list_watch_targets(
+        self,
+        *,
+        limit: int = 200,
+        owner_id: str | None = None,
+    ) -> list[WatchTargetResponse]:
         """Return persisted watchdog targets ordered by registration time."""
         bounded_limit = max(1, min(limit, 500))
 
         def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            if owner_id is not None:
+                return conn.execute(
+                    """
+                    SELECT * FROM watch_targets
+                    WHERE owner_id = ?
+                    ORDER BY created_at ASC
+                    LIMIT ?
+                    """,
+                    (owner_id, bounded_limit),
+                ).fetchall()
             return conn.execute(
                 """
                 SELECT * FROM watch_targets
@@ -883,19 +1014,27 @@ class ProfilerRepository:
         rows = self._db.run_in_tx(_op)
         return [self._row_to_watch_target(r) for r in rows]
 
-    def delete_watch_target(self, target_id: str) -> bool:
+    def delete_watch_target(self, target_id: str, *, owner_id: str | None = None) -> bool:
         """Delete a persisted watchdog target by ID."""
 
         def _op(conn: sqlite3.Connection) -> bool:
-            cursor = conn.execute("DELETE FROM watch_targets WHERE id = ?", (target_id,))
+            if owner_id is not None:
+                cursor = conn.execute(
+                    "DELETE FROM watch_targets WHERE id = ? AND owner_id = ?",
+                    (target_id, owner_id),
+                )
+            else:
+                cursor = conn.execute("DELETE FROM watch_targets WHERE id = ?", (target_id,))
             return int(cursor.rowcount) > 0
 
         return self._db.run_in_tx(_op)
 
     @classmethod
     def _row_to_watch_target(cls, row: sqlite3.Row) -> WatchTargetResponse:
+        keys = row.keys()
         return WatchTargetResponse(
             id=row["id"],
+            owner_id=str(row["owner_id"]) if "owner_id" in keys else LEGACY_UNOWNED_OWNER_ID,
             name=row["name"],
             pid=int(row["pid"]) if row["pid"] is not None else None,
             health_url=row["health_url"],
@@ -1088,4 +1227,207 @@ class ProfilerRepository:
             is_active=bool(row["is_active"]),
             created_at=cls._parse_dt(row["created_at"]) or datetime.now(timezone.utc),
             updated_at=cls._parse_dt(row["updated_at"]) or datetime.now(timezone.utc),
+        )
+
+    # -----------------------------------------------------------------------
+    # API Keys & Legacy Historical Data Isolation
+    # -----------------------------------------------------------------------
+
+    def create_api_key(
+        self,
+        *,
+        key_id: str,
+        user_id: str,
+        name: str,
+        key_prefix: str,
+        key_hash: str,
+        role: UserRole,
+        expires_at: datetime | None = None,
+    ) -> ApiKeyResponse:
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        exp_iso = expires_at.isoformat() if expires_at is not None else None
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            conn.execute(
+                """
+                INSERT INTO api_keys (
+                    id, user_id, name, key_prefix, key_hash, role, expires_at, revoked_at, last_used_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)
+                """,
+                (key_id, user_id, name, key_prefix, key_hash, role, exp_iso, now_iso),
+            )
+            row = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+            assert row is not None
+            return row
+
+        return self._row_to_api_key(self._db.run_in_tx(_op))
+
+    def get_api_key_auth_record(
+        self,
+        key_id: str,
+    ) -> tuple[ApiKeyResponse, str, UserResponse] | None:
+        """Fetch `(ApiKeyResponse, key_hash, UserResponse)` for constant-time key verification."""
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row | None:
+            return conn.execute(
+                """
+                SELECT k.*,
+                       u.id AS u_id, u.username AS u_username, u.role AS u_role,
+                       u.is_active AS u_is_active, u.created_at AS u_created_at,
+                       u.updated_at AS u_updated_at
+                FROM api_keys k
+                JOIN users u ON u.id = k.user_id
+                WHERE k.id = ?
+                """,
+                (key_id,),
+            ).fetchone()
+
+        row = self._db.run_in_tx(_op)
+        if row is None:
+            return None
+        api_key = self._row_to_api_key(row)
+        user = UserResponse(
+            id=str(row["u_id"]),
+            username=str(row["u_username"]),
+            role=row["u_role"],
+            is_active=bool(row["u_is_active"]),
+            created_at=self._parse_dt(row["u_created_at"]) or datetime.now(timezone.utc),
+            updated_at=self._parse_dt(row["u_updated_at"]) or datetime.now(timezone.utc),
+        )
+        return api_key, str(row["key_hash"]), user
+
+    def list_api_keys(
+        self,
+        *,
+        user_id: str | None = None,
+        limit: int = 100,
+    ) -> list[ApiKeyResponse]:
+        bounded_limit = max(1, min(limit, 500))
+
+        def _op(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+            if user_id is not None:
+                return conn.execute(
+                    """
+                    SELECT * FROM api_keys
+                    WHERE user_id = ?
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (user_id, bounded_limit),
+                ).fetchall()
+            return conn.execute(
+                "SELECT * FROM api_keys ORDER BY created_at DESC LIMIT ?",
+                (bounded_limit,),
+            ).fetchall()
+
+        return [self._row_to_api_key(r) for r in self._db.run_in_tx(_op)]
+
+    def revoke_api_key(self, key_id: str, *, owner_id: str | None = None) -> ApiKeyResponse:
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> sqlite3.Row:
+            if owner_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM api_keys WHERE id = ? AND user_id = ?",
+                    (key_id, owner_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM api_keys WHERE id = ?",
+                    (key_id,),
+                ).fetchone()
+            if row is None:
+                raise ResourceNotFoundError(
+                    f"API key '{key_id}' was not found.",
+                    details={"key_id": key_id},
+                )
+            effective_revoked = row["revoked_at"] or now_iso
+            conn.execute(
+                "UPDATE api_keys SET revoked_at = ? WHERE id = ?",
+                (effective_revoked, key_id),
+            )
+            updated = conn.execute("SELECT * FROM api_keys WHERE id = ?", (key_id,)).fetchone()
+            assert updated is not None
+            return updated
+
+        return self._row_to_api_key(self._db.run_in_tx(_op))
+
+    def touch_api_key_last_used(self, key_id: str) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute(
+                "UPDATE api_keys SET last_used_at = ? WHERE id = ?",
+                (now_iso, key_id),
+            )
+
+        self._db.run_in_tx(_op)
+
+    def get_legacy_unowned_summary(self) -> LegacySummaryResponse:
+        """Count historical records still marked `legacy_unowned` across all owned tables."""
+
+        def _op(conn: sqlite3.Connection) -> LegacySummaryResponse:
+            def _cnt(table: str) -> int:
+                r = conn.execute(
+                    f"SELECT COUNT(*) FROM {table} WHERE owner_id = ?",
+                    (LEGACY_UNOWNED_OWNER_ID,),
+                ).fetchone()
+                return int(r[0]) if r else 0
+
+            return LegacySummaryResponse(
+                sessions=_cnt("profiling_sessions"),
+                snapshots=_cnt("snapshots"),
+                comparisons=_cnt("session_comparisons"),
+                incidents=_cnt("incidents"),
+                watch_targets=_cnt("watch_targets"),
+            )
+
+        return self._db.run_in_tx(_op)
+
+    def claim_legacy_unowned_records(self, target_user_id: str) -> LegacyClaimResponse:
+        """Explicitly assign `legacy_unowned` historical records to a verified active user."""
+
+        def _op(conn: sqlite3.Connection) -> LegacySummaryResponse:
+            user_row = conn.execute(
+                "SELECT id FROM users WHERE id = ?",
+                (target_user_id,),
+            ).fetchone()
+            if user_row is None:
+                raise ResourceNotFoundError(
+                    f"Target user '{target_user_id}' was not found.",
+                    details={"user_id": target_user_id},
+                )
+
+            def _claim(table: str) -> int:
+                cur = conn.execute(
+                    f"UPDATE {table} SET owner_id = ? WHERE owner_id = ?",
+                    (target_user_id, LEGACY_UNOWNED_OWNER_ID),
+                )
+                return int(cur.rowcount)
+
+            return LegacySummaryResponse(
+                sessions=_claim("profiling_sessions"),
+                snapshots=_claim("snapshots"),
+                comparisons=_claim("session_comparisons"),
+                incidents=_claim("incidents"),
+                watch_targets=_claim("watch_targets"),
+            )
+
+        counts = self._db.run_in_tx(_op)
+        return LegacyClaimResponse(target_user_id=target_user_id, claimed_counts=counts)
+
+    @classmethod
+    def _row_to_api_key(cls, row: sqlite3.Row) -> ApiKeyResponse:
+        return ApiKeyResponse(
+            id=str(row["id"]),
+            user_id=str(row["user_id"]),
+            name=str(row["name"]),
+            key_prefix=str(row["key_prefix"]),
+            role=row["role"],
+            expires_at=cls._parse_dt(row["expires_at"]),
+            revoked_at=cls._parse_dt(row["revoked_at"]),
+            last_used_at=cls._parse_dt(row["last_used_at"]),
+            created_at=cls._parse_dt(row["created_at"]) or datetime.now(timezone.utc),
         )

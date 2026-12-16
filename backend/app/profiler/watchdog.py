@@ -36,6 +36,7 @@ from app.profiler.async_profiler import AsyncProfiler
 from app.profiler.external_pid import ExternalPidProfiler
 from app.profiler.resource_monitor import ResourceMonitor
 from app.profiler.thread_profiler import ThreadProfiler
+from app.storage.database import LEGACY_UNOWNED_OWNER_ID
 from app.storage.repository import ProfilerRepository
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class _WatchTargetState:
     failure_threshold: int
     check_event_loop: bool
     enabled: bool
+    owner_id: str = LEGACY_UNOWNED_OWNER_ID
     consecutive_failures: int = 0
     last_checked_at: datetime | None = None
     last_checked_mono: float = 0.0
@@ -83,6 +85,7 @@ class _WatchTargetState:
             last_latency_ms=self.last_latency_ms,
             last_error=self.last_error,
             active_incident_id=self.active_incident_id,
+            owner_id=self.owner_id,
         )
 
 
@@ -156,6 +159,7 @@ class HungProcessMonitor:
                 failure_threshold=item.failure_threshold,
                 check_event_loop=item.check_event_loop,
                 enabled=item.enabled,
+                owner_id=item.owner_id,
                 consecutive_failures=item.consecutive_failures,
                 last_checked_at=item.last_checked_at,
                 last_checked_mono=0.0,
@@ -192,7 +196,12 @@ class HungProcessMonitor:
                 await self._loop_task
             self._loop_task = None
 
-    def register_target(self, request: WatchTargetCreateRequest) -> WatchTargetResponse:
+    def register_target(
+        self,
+        request: WatchTargetCreateRequest,
+        *,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+    ) -> WatchTargetResponse:
         """Validate and register a process/endpoint watch target."""
         if request.pid is None and not request.health_url:
             raise ProfilerValidationError(
@@ -224,6 +233,7 @@ class HungProcessMonitor:
             failure_threshold=request.failure_threshold,
             check_event_loop=request.check_event_loop,
             enabled=request.enabled,
+            owner_id=owner_id,
         )
         self._targets[target_id] = state
         schema = state.to_schema()
@@ -231,17 +241,22 @@ class HungProcessMonitor:
         self._wake_event.set()
         return schema
 
-    def list_targets(self) -> list[WatchTargetResponse]:
-        return [t.to_schema() for t in self._targets.values()]
+    def list_targets(self, *, owner_id: str | None = None) -> list[WatchTargetResponse]:
+        return [
+            t.to_schema()
+            for t in self._targets.values()
+            if owner_id is None or t.owner_id == owner_id
+        ]
 
-    def remove_target(self, target_id: str) -> None:
-        if target_id not in self._targets:
+    def remove_target(self, target_id: str, *, owner_id: str | None = None) -> None:
+        target = self._targets.get(target_id)
+        if target is None or (owner_id is not None and target.owner_id != owner_id):
             raise ResourceNotFoundError(
                 f"Watch target '{target_id}' was not found.",
                 details={"target_id": target_id},
             )
         self._targets.pop(target_id, None)
-        self._repo.delete_watch_target(target_id)
+        self._repo.delete_watch_target(target_id, owner_id=owner_id)
 
     def _persist_target_state_safe(self, snapshot: WatchTargetResponse) -> None:
         try:
@@ -249,10 +264,15 @@ class HungProcessMonitor:
         except StorageError:
             logger.debug("Skipping target state persistence while database is unavailable.")
 
-    async def check_target_now(self, target_id: str) -> HealthCheckResult:
+    async def check_target_now(
+        self,
+        target_id: str,
+        *,
+        owner_id: str | None = None,
+    ) -> HealthCheckResult:
         """Execute a bounded health probe immediately for a registered watch target."""
         target = self._targets.get(target_id)
-        if target is None:
+        if target is None or (owner_id is not None and target.owner_id != owner_id):
             raise ResourceNotFoundError(
                 f"Watch target '{target_id}' was not found.",
                 details={"target_id": target_id},
@@ -586,6 +606,7 @@ class HungProcessMonitor:
             detection_reason=reason,
             snapshot_id=snapshot_id,
             capabilities=caps_summary,
+            owner_id=target.owner_id,
             details={
                 "probe_latency_ms": latency_ms,
                 "process_alive": process_alive,
@@ -731,6 +752,7 @@ class HungProcessMonitor:
             pid=target_pid,
             metadata=capabilities_meta,
             payload=payload,
+            owner_id=target.owner_id,
         )
         await asyncio.to_thread(
             self._repo.prune_diagnostic_snapshots,

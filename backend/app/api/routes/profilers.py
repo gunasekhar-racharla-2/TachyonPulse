@@ -7,7 +7,7 @@ import asyncio
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import get_container
+from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
 from app.core.container import AppContainer
 from app.models.schemas import (
     AsyncMetricsSnapshot,
@@ -15,6 +15,7 @@ from app.models.schemas import (
     CProfileRunResponse,
     ResourceMetricsSnapshot,
     ThreadMetricsSnapshot,
+    UserResponse,
     WorkloadSimulationRequest,
     WorkloadSimulationResponse,
 )
@@ -100,9 +101,18 @@ async def get_resource_metrics(
 )
 async def run_cprofile_capture(
     request: CProfileRunRequest | None = None,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> CProfileRunResponse:
     params = request or CProfileRunRequest()
+    create_owner, filter_owner = resolve_owner_scope(caller, resource_label="sessions")
+    if params.session_id is not None:
+        # Validate target session ownership before consuming CPU for cProfile.
+        await asyncio.to_thread(
+            container.repository.get_session,
+            params.session_id,
+            owner_id=filter_owner,
+        )
     result = await container.cprofile_runner.capture(
         duration_sec=params.duration_sec,
         top_n=params.top_n,
@@ -116,6 +126,8 @@ async def run_cprofile_capture(
             pid=container.resource_monitor._current_process.pid,
             metadata={"duration_sec": result.duration_sec, "total_calls": result.total_calls},
             payload=result.model_dump(mode="json"),
+            owner_id=create_owner,
+            enforce_session_owner=filter_owner,
         )
         result.snapshot_id = snapshot.id
     return result

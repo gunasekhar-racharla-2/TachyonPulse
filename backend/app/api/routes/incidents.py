@@ -6,7 +6,7 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.dependencies import get_container
+from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
 from app.core.container import AppContainer
 from app.models.schemas import (
     HealthCheckResult,
@@ -14,6 +14,7 @@ from app.models.schemas import (
     IncidentResponse,
     IncidentStatus,
     IncidentStatusUpdateRequest,
+    UserResponse,
     WatchTargetCreateRequest,
     WatchTargetResponse,
 )
@@ -27,9 +28,14 @@ router = APIRouter(prefix="/incidents", tags=["incidents"])
     summary="List registered hung-process watch targets",
 )
 async def list_watch_targets(
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[WatchTargetResponse]:
-    return container.watchdog.list_targets()
+    _, filter_owner = resolve_owner_scope(
+        caller, include_all=include_all, resource_label="watch_targets"
+    )
+    return container.watchdog.list_targets(owner_id=filter_owner)
 
 
 @router.post(
@@ -40,9 +46,13 @@ async def list_watch_targets(
 )
 async def create_watch_target(
     request: WatchTargetCreateRequest,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> WatchTargetResponse:
-    return await asyncio.to_thread(container.watchdog.register_target, request)
+    create_owner, _ = resolve_owner_scope(caller, resource_label="watch_targets")
+    return await asyncio.to_thread(
+        container.watchdog.register_target, request, owner_id=create_owner
+    )
 
 
 @router.delete(
@@ -52,9 +62,14 @@ async def create_watch_target(
 )
 async def delete_watch_target(
     target_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> None:
-    await asyncio.to_thread(container.watchdog.remove_target, target_id)
+    _, filter_owner = resolve_owner_scope(
+        caller, include_all=include_all, resource_label="watch_targets"
+    )
+    await asyncio.to_thread(container.watchdog.remove_target, target_id, owner_id=filter_owner)
 
 
 @router.post(
@@ -64,9 +79,14 @@ async def delete_watch_target(
 )
 async def run_target_health_check(
     target_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> HealthCheckResult:
-    return await container.watchdog.check_target_now(target_id)
+    _, filter_owner = resolve_owner_scope(
+        caller, include_all=include_all, resource_label="watch_targets"
+    )
+    return await container.watchdog.check_target_now(target_id, owner_id=filter_owner)
 
 
 @router.get(
@@ -79,14 +99,18 @@ async def list_incidents(
     pid: int | None = Query(default=None, ge=1),
     search: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=50, ge=1, le=200),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[IncidentResponse]:
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
     return await asyncio.to_thread(
         container.repository.list_incidents,
         status=status_filter,
         pid=pid,
         search=search,
         limit=limit,
+        owner_id=filter_owner,
     )
 
 
@@ -97,14 +121,22 @@ async def list_incidents(
 )
 async def get_incident_detail(
     incident_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> IncidentDetailResponse:
-    incident = await asyncio.to_thread(container.repository.get_incident, incident_id)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
+    incident = await asyncio.to_thread(
+        container.repository.get_incident,
+        incident_id,
+        owner_id=filter_owner,
+    )
     snapshot = None
     if incident.snapshot_id is not None:
         snapshot = await asyncio.to_thread(
             container.repository.get_snapshot,
             incident.snapshot_id,
+            owner_id=filter_owner,
         )
     return IncidentDetailResponse(incident=incident, snapshot=snapshot)
 
@@ -117,11 +149,15 @@ async def get_incident_detail(
 async def update_incident_status(
     incident_id: str,
     request: IncidentStatusUpdateRequest,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> IncidentResponse:
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
     return await asyncio.to_thread(
         container.repository.update_incident_status,
         incident_id,
         status=request.status,
         note=request.note,
+        owner_id=filter_owner,
     )

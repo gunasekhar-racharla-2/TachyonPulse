@@ -6,12 +6,13 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.dependencies import get_container
+from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
 from app.core.container import AppContainer
 from app.models.schemas import (
     ComparisonCreateRequest,
     ComparisonResultResponse,
     ComparisonSummaryResponse,
+    UserResponse,
 )
 from app.profiler.report_html import render_comparison_html_report
 
@@ -26,9 +27,16 @@ router = APIRouter(prefix="/comparisons", tags=["comparisons"])
 )
 async def create_comparison(
     request: ComparisonCreateRequest,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> ComparisonResultResponse:
-    return await asyncio.to_thread(container.differential_profiler.compare_sessions, request)
+    create_owner, filter_owner = resolve_owner_scope(caller, resource_label="comparisons")
+    return await asyncio.to_thread(
+        container.differential_profiler.compare_sessions,
+        request,
+        owner_id=create_owner,
+        enforce_session_owner=filter_owner,
+    )
 
 
 @router.get(
@@ -38,9 +46,16 @@ async def create_comparison(
 )
 async def list_comparisons(
     limit: int = Query(default=50, ge=1, le=200),
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[ComparisonSummaryResponse]:
-    return await asyncio.to_thread(container.repository.list_comparisons, limit=limit)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="comparisons")
+    return await asyncio.to_thread(
+        container.repository.list_comparisons,
+        limit=limit,
+        owner_id=filter_owner,
+    )
 
 
 @router.get(
@@ -50,9 +65,16 @@ async def list_comparisons(
 )
 async def get_comparison(
     comparison_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> ComparisonResultResponse:
-    return await asyncio.to_thread(container.repository.get_comparison, comparison_id)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="comparisons")
+    return await asyncio.to_thread(
+        container.repository.get_comparison,
+        comparison_id,
+        owner_id=filter_owner,
+    )
 
 
 @router.get(
@@ -61,9 +83,16 @@ async def get_comparison(
 )
 async def download_comparison_report(
     comparison_id: str,
+    include_all: bool = Query(default=False),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
-    result = await asyncio.to_thread(container.repository.get_comparison, comparison_id)
+    _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="comparisons")
+    result = await asyncio.to_thread(
+        container.repository.get_comparison,
+        comparison_id,
+        owner_id=filter_owner,
+    )
     html_body = render_comparison_html_report(result)
     return Response(
         content=html_body,

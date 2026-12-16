@@ -27,6 +27,7 @@ from app.models.schemas import (
     ThreadDumpEntry,
 )
 from app.profiler.flamegraph import build_flamegraph_from_thread_dumps
+from app.storage.database import LEGACY_UNOWNED_OWNER_ID
 from app.storage.repository import ProfilerRepository
 
 _SEVERITY_ORDER = {"critical": 0, "warning": 1, "improvement": 2, "info": 3}
@@ -386,7 +387,13 @@ class DifferentialProfiler:
             lag_ms_critical=self._settings.regression_lag_ms_critical,
         )
 
-    def compare_sessions(self, request: ComparisonCreateRequest) -> ComparisonResultResponse:
+    def compare_sessions(
+        self,
+        request: ComparisonCreateRequest,
+        *,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+        enforce_session_owner: str | None = None,
+    ) -> ComparisonResultResponse:
         """Analyze baseline vs comparison session data from SQLite and persist results."""
         if request.baseline_session_id == request.comparison_session_id:
             raise ProfilerValidationError(
@@ -395,13 +402,25 @@ class DifferentialProfiler:
             )
 
         thresholds = request.thresholds or self.default_thresholds()
-        base_session = self._repo.get_session(request.baseline_session_id)
-        comp_session = self._repo.get_session(request.comparison_session_id)
+        base_session = self._repo.get_session(
+            request.baseline_session_id, owner_id=enforce_session_owner
+        )
+        comp_session = self._repo.get_session(
+            request.comparison_session_id, owner_id=enforce_session_owner
+        )
 
-        base_metrics = self._repo.list_metrics(base_session.id, limit=1000)
-        comp_metrics = self._repo.list_metrics(comp_session.id, limit=1000)
-        base_snapshots = self._repo.list_snapshots(session_id=base_session.id, limit=200)
-        comp_snapshots = self._repo.list_snapshots(session_id=comp_session.id, limit=200)
+        base_metrics = self._repo.list_metrics(
+            base_session.id, limit=1000, owner_id=enforce_session_owner
+        )
+        comp_metrics = self._repo.list_metrics(
+            comp_session.id, limit=1000, owner_id=enforce_session_owner
+        )
+        base_snapshots = self._repo.list_snapshots(
+            session_id=base_session.id, limit=200, owner_id=enforce_session_owner
+        )
+        comp_snapshots = self._repo.list_snapshots(
+            session_id=comp_session.id, limit=200, owner_id=enforce_session_owner
+        )
 
         base_funcs, base_cp_ms, base_cp_calls = _extract_cprofile_functions(base_snapshots)
         comp_funcs, comp_cp_ms, comp_cp_calls = _extract_cprofile_functions(comp_snapshots)
@@ -554,7 +573,11 @@ class DifferentialProfiler:
             findings=findings,
             differential_flamegraph=diff_flamegraph,
         )
-        return self._repo.save_comparison(result)
+        return self._repo.save_comparison(
+            result,
+            owner_id=owner_id,
+            enforce_session_owner=enforce_session_owner,
+        )
 
     def _compare_session_metrics(
         self,

@@ -19,6 +19,7 @@ from app.profiler.async_profiler import AsyncProfiler
 from app.profiler.external_pid import ExternalPidProfiler
 from app.profiler.resource_monitor import ResourceMonitor
 from app.profiler.thread_profiler import ThreadProfiler
+from app.storage.database import LEGACY_UNOWNED_OWNER_ID
 from app.storage.repository import ProfilerRepository
 
 logger = logging.getLogger(__name__)
@@ -44,7 +45,12 @@ class SessionManager:
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._current_pid = os.getpid()
 
-    async def start_session(self, request: SessionCreateRequest) -> SessionResponse:
+    async def start_session(
+        self,
+        request: SessionCreateRequest,
+        *,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+    ) -> SessionResponse:
         """Validate target PID, create session in SQLite, and launch sampling loop."""
         target_pid = request.target_pid if request.target_pid is not None else self._current_pid
         # Validate target PID & permissions before starting session.
@@ -56,6 +62,7 @@ class SessionManager:
             target_pid=target_pid,
             sample_interval_ms=request.sample_interval_ms,
             notes=request.notes,
+            owner_id=owner_id,
         )
 
         # Capture an initial metric sample immediately so new sessions have immediate telemetry.
@@ -73,8 +80,12 @@ class SessionManager:
         session_id: str,
         *,
         append_note: str | None = None,
+        owner_id: str | None = None,
     ) -> SessionResponse:
         """Cancel background sampling for a session and mark it stopped in SQLite."""
+        if owner_id is not None:
+            # Verify ownership before cancelling any active background loop.
+            await asyncio.to_thread(self._repo.get_session, session_id, owner_id=owner_id)
         task = self._active_tasks.pop(session_id, None)
         if task is not None:
             task.cancel()
@@ -84,6 +95,7 @@ class SessionManager:
             self._repo.stop_session,
             session_id,
             append_note=append_note,
+            owner_id=owner_id,
         )
 
     async def stop_all(self) -> None:
@@ -94,11 +106,21 @@ class SessionManager:
             except Exception:
                 logger.exception("Failed to stop session %s on shutdown.", session_id)
 
-    async def capture_snapshot(self, request: SnapshotCreateRequest) -> SnapshotResponse:
+    async def capture_snapshot(
+        self,
+        request: SnapshotCreateRequest,
+        *,
+        owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+        enforce_session_owner: str | None = None,
+    ) -> SnapshotResponse:
         """Capture an on-demand diagnostic snapshot and persist it in SQLite."""
         target_pid = self._current_pid
         if request.session_id is not None:
-            session = await asyncio.to_thread(self._repo.get_session, request.session_id)
+            session = await asyncio.to_thread(
+                self._repo.get_session,
+                request.session_id,
+                owner_id=enforce_session_owner,
+            )
             target_pid = session.target_pid
 
         payload: dict[str, object] = {}
@@ -133,6 +155,8 @@ class SessionManager:
             pid=target_pid,
             metadata=metadata,
             payload=payload,
+            owner_id=owner_id,
+            enforce_session_owner=enforce_session_owner,
         )
 
     async def _session_loop(

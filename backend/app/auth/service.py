@@ -3,21 +3,30 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app.auth.security import (
+    ROLE_RANK,
     TokenClaims,
     create_access_token,
     decode_access_token,
     dummy_password_check,
+    generate_api_key,
     generate_ephemeral_secret,
     hash_password,
+    parse_api_key_id,
+    verify_api_key_hash,
     verify_password,
 )
 from app.core.config import Settings
-from app.core.exceptions import AuthenticationError, ConflictError
+from app.core.exceptions import AuthenticationError, AuthorizationError, ConflictError
 from app.models.schemas import (
+    ApiKeyCreateRequest,
+    ApiKeyCreatedResponse,
+    ApiKeyResponse,
     BootstrapAdminRequest,
+    LegacyClaimResponse,
+    LegacySummaryResponse,
     TokenResponse,
     UserCreateRequest,
     UserResponse,
@@ -187,3 +196,176 @@ class AuthService:
 
     def count_users(self) -> int:
         return self._repo.count_users()
+
+    # -----------------------------------------------------------------------
+    # Scoped API Keys & Audited Legacy Ownership Claims
+    # -----------------------------------------------------------------------
+
+    def create_api_key(
+        self,
+        *,
+        user: UserResponse,
+        request: ApiKeyCreateRequest,
+    ) -> ApiKeyCreatedResponse:
+        requested_role: UserRole = request.role or user.role
+        if ROLE_RANK[requested_role] > ROLE_RANK[user.role]:
+            raise AuthorizationError(
+                f"Cannot create an API key with role '{requested_role}' exceeding caller role '{user.role}'.",
+                details={"caller_role": user.role, "requested_role": requested_role},
+            )
+
+        key_id, prefix, full_token, key_hash = generate_api_key()
+        expires_at = (
+            datetime.now(timezone.utc) + timedelta(days=request.expires_in_days)
+            if request.expires_in_days is not None
+            else None
+        )
+        record = self._repo.create_api_key(
+            key_id=key_id,
+            user_id=user.id,
+            name=request.name,
+            key_prefix=prefix,
+            key_hash=key_hash,
+            role=requested_role,
+            expires_at=expires_at,
+        )
+        security_logger.info(
+            "API key created.",
+            extra={
+                "event": "api_key_created",
+                "key_id": key_id,
+                "user_id": user.id,
+                "role": requested_role,
+            },
+        )
+        return ApiKeyCreatedResponse(api_key=record, secret_key=full_token)
+
+    def authenticate_api_key(self, raw_key: str) -> UserResponse:
+        """Validate `tpk_<id>.<secret>`, hash, expiration, revocation, active owner, and update last_used."""
+        key_id = parse_api_key_id(raw_key)
+        record = self._repo.get_api_key_auth_record(key_id)
+        if record is None:
+            security_logger.warning(
+                "Rejected unknown API key.",
+                extra={"event": "api_key_invalid", "key_id": key_id},
+            )
+            raise AuthenticationError("Invalid API key.")
+
+        api_key, stored_hash, user = record
+        if not verify_api_key_hash(raw_key, stored_hash):
+            security_logger.warning(
+                "Rejected API key due to secret mismatch.",
+                extra={"event": "api_key_invalid", "key_id": key_id, "user_id": user.id},
+            )
+            raise AuthenticationError("Invalid API key.")
+
+        if api_key.revoked_at is not None:
+            security_logger.warning(
+                "Rejected revoked API key.",
+                extra={"event": "api_key_revoked", "key_id": key_id, "user_id": user.id},
+            )
+            raise AuthenticationError("API key has been revoked.")
+
+        now_utc = datetime.now(timezone.utc)
+        if api_key.expires_at is not None and now_utc >= api_key.expires_at:
+            security_logger.warning(
+                "Rejected expired API key.",
+                extra={"event": "api_key_expired", "key_id": key_id, "user_id": user.id},
+            )
+            raise AuthenticationError("API key has expired.")
+
+        if not user.is_active:
+            raise AuthenticationError("API key owner account is disabled.")
+
+        self._repo.touch_api_key_last_used(key_id)
+        # Apply key's scoped effective role (cannot exceed active user role).
+        effective_role = (
+            api_key.role if ROLE_RANK[api_key.role] <= ROLE_RANK[user.role] else user.role
+        )
+        return user.model_copy(update={"role": effective_role})
+
+    def list_api_keys(
+        self,
+        *,
+        caller: UserResponse,
+        include_all: bool = False,
+        limit: int = 100,
+    ) -> list[ApiKeyResponse]:
+        if include_all:
+            if caller.role != "admin":
+                raise AuthorizationError(
+                    "Only administrators can list API keys across all users.",
+                    details={"caller_role": caller.role},
+                )
+            security_logger.info(
+                "Admin queried cross-user API keys list.",
+                extra={"event": "admin_cross_tenant_access", "admin_id": caller.id, "resource": "api_keys"},
+            )
+            return self._repo.list_api_keys(user_id=None, limit=limit)
+        return self._repo.list_api_keys(user_id=caller.id, limit=limit)
+
+    def revoke_api_key(
+        self,
+        *,
+        key_id: str,
+        caller: UserResponse,
+        admin_override: bool = False,
+    ) -> ApiKeyResponse:
+        if admin_override:
+            if caller.role != "admin":
+                raise AuthorizationError(
+                    "Only administrators may revoke another user's API key.",
+                    details={"caller_role": caller.role},
+                )
+            revoked = self._repo.revoke_api_key(key_id, owner_id=None)
+            security_logger.info(
+                "Admin revoked API key via explicit override.",
+                extra={
+                    "event": "api_key_admin_revoked",
+                    "admin_id": caller.id,
+                    "target_user_id": revoked.user_id,
+                    "key_id": key_id,
+                },
+            )
+            return revoked
+
+        revoked = self._repo.revoke_api_key(key_id, owner_id=caller.id)
+        security_logger.info(
+            "User revoked own API key.",
+            extra={"event": "api_key_revoked_by_owner", "user_id": caller.id, "key_id": key_id},
+        )
+        return revoked
+
+    def get_legacy_unowned_summary(self, *, admin: UserResponse) -> LegacySummaryResponse:
+        summary = self._repo.get_legacy_unowned_summary()
+        security_logger.info(
+            "Admin inspected legacy unowned records summary.",
+            extra={
+                "event": "admin_legacy_summary_viewed",
+                "admin_id": admin.id,
+                "legacy_total": summary.total,
+            },
+        )
+        return summary
+
+    def claim_legacy_unowned_records(
+        self,
+        *,
+        admin: UserResponse,
+        target_user_id: str,
+    ) -> LegacyClaimResponse:
+        result = self._repo.claim_legacy_unowned_records(target_user_id)
+        security_logger.warning(
+            "Admin explicitly assigned legacy_unowned records to user.",
+            extra={
+                "event": "admin_legacy_ownership_claimed",
+                "admin_id": admin.id,
+                "target_user_id": target_user_id,
+                "claimed_sessions": result.claimed_counts.sessions,
+                "claimed_snapshots": result.claimed_counts.snapshots,
+                "claimed_comparisons": result.claimed_counts.comparisons,
+                "claimed_incidents": result.claimed_counts.incidents,
+                "claimed_watch_targets": result.claimed_counts.watch_targets,
+            },
+        )
+        return result

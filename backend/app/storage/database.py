@@ -2,18 +2,32 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, TypeVar
 
 from app.core.exceptions import StorageError
 
+logger = logging.getLogger(__name__)
+LEGACY_UNOWNED_OWNER_ID = "legacy_unowned"
+
 T = TypeVar("T")
+
+_OWNED_TABLES = (
+    "profiling_sessions",
+    "snapshots",
+    "session_comparisons",
+    "incidents",
+    "watch_targets",
+)
 
 _SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS profiling_sessions (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT 'legacy_unowned',
     name TEXT NOT NULL,
     target_pid INTEGER NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('active', 'stopped')),
@@ -42,6 +56,7 @@ CREATE INDEX IF NOT EXISTS idx_metrics_session_time
 
 CREATE TABLE IF NOT EXISTS snapshots (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT 'legacy_unowned',
     session_id TEXT,
     label TEXT NOT NULL,
     snapshot_type TEXT NOT NULL,
@@ -57,6 +72,7 @@ CREATE INDEX IF NOT EXISTS idx_snapshots_session_time
 
 CREATE TABLE IF NOT EXISTS session_comparisons (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT 'legacy_unowned',
     name TEXT NOT NULL,
     baseline_session_id TEXT NOT NULL,
     comparison_session_id TEXT NOT NULL,
@@ -75,6 +91,7 @@ CREATE INDEX IF NOT EXISTS idx_comparisons_created
 
 CREATE TABLE IF NOT EXISTS incidents (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT 'legacy_unowned',
     target_id TEXT NOT NULL,
     target_name TEXT NOT NULL,
     pid INTEGER,
@@ -98,6 +115,7 @@ CREATE INDEX IF NOT EXISTS idx_incidents_status_time
 
 CREATE TABLE IF NOT EXISTS watch_targets (
     id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL DEFAULT 'legacy_unowned',
     name TEXT NOT NULL,
     pid INTEGER,
     health_url TEXT,
@@ -140,6 +158,23 @@ CREATE TABLE IF NOT EXISTS revoked_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires
     ON revoked_tokens (expires_at ASC);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    key_prefix TEXT NOT NULL,
+    key_hash TEXT NOT NULL UNIQUE,
+    role TEXT NOT NULL CHECK (role IN ('viewer', 'operator', 'admin')),
+    expires_at TEXT,
+    revoked_at TEXT,
+    last_used_at TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_api_keys_user
+    ON api_keys (user_id, created_at DESC);
 """
 
 
@@ -152,6 +187,12 @@ class SQLiteDatabase:
         self._lock = threading.RLock()
         self._conn: sqlite3.Connection | None = None
         self._wal_enabled = False
+        self.last_backup_path: Path | None = None
+        self.migrations_applied: list[str] = []
+
+    @property
+    def db_path(self) -> Path | str:
+        return self._db_path
 
     @property
     def is_connected(self) -> bool:
@@ -191,12 +232,87 @@ class SQLiteDatabase:
                     self._wal_enabled = False
 
                 self._conn.executescript(_SCHEMA_SQL)
+                self._run_ownership_migration(conn_target)
+                self._ensure_ownership_indexes()
                 self._conn.commit()
+            except StorageError:
+                raise
             except sqlite3.Error as exc:
                 raise StorageError(
                     f"Failed to initialize SQLite database: {exc}",
                     details={"db_path": str(self._db_path)},
                 ) from exc
+
+    def create_online_backup(self, *, suffix: str = "manual") -> Path | None:
+        """Create a verified online SQLite backup via `sqlite3.Connection.backup()`."""
+        with self._lock:
+            if self._conn is None or self._db_path == ":memory:":
+                return None
+            src_path = Path(self._db_path)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            backup_path = src_path.with_name(f"{src_path.name}.bak-{suffix}-{stamp}")
+            counter = 1
+            while backup_path.exists():
+                backup_path = src_path.with_name(f"{src_path.name}.bak-{suffix}-{stamp}-{counter}")
+                counter += 1
+            dest_conn = sqlite3.connect(str(backup_path))
+            try:
+                self._conn.backup(dest_conn)
+                dest_conn.commit()
+                check = dest_conn.execute("PRAGMA integrity_check;").fetchone()
+                if not check or str(check[0]).lower() != "ok":
+                    raise StorageError(
+                        "SQLite online backup integrity check failed.",
+                        details={"backup_path": str(backup_path)},
+                    )
+            except Exception as exc:
+                dest_conn.close()
+                if isinstance(exc, StorageError):
+                    raise
+                raise StorageError(
+                    f"Failed to create pre-migration SQLite backup: {exc}",
+                    details={"backup_path": str(backup_path)},
+                ) from exc
+            dest_conn.close()
+            self.last_backup_path = backup_path
+            logger.info("Created verified SQLite online backup: %s", backup_path.name)
+            return backup_path
+
+    def _run_ownership_migration(self, conn_target: str) -> None:
+        """Idempotently add `owner_id` columns after verified online backup."""
+        assert self._conn is not None
+        missing_tables: list[str] = []
+        for table in _OWNED_TABLES:
+            cols = {
+                str(r["name"])
+                for r in self._conn.execute(f"PRAGMA table_info({table});").fetchall()
+            }
+            if "owner_id" not in cols:
+                missing_tables.append(table)
+
+        if not missing_tables:
+            return
+
+        if conn_target != ":memory:":
+            self.create_online_backup(suffix="pre-p10-day2")
+
+        for table in missing_tables:
+            self._conn.execute(
+                f"ALTER TABLE {table} ADD COLUMN owner_id TEXT NOT NULL DEFAULT '{LEGACY_UNOWNED_OWNER_ID}';"
+            )
+            self.migrations_applied.append(f"add_{table}_owner_id")
+            logger.info(
+                "Applied ownership migration to %s (historical rows preserved as '%s').",
+                table,
+                LEGACY_UNOWNED_OWNER_ID,
+            )
+
+    def _ensure_ownership_indexes(self) -> None:
+        assert self._conn is not None
+        for table in _OWNED_TABLES:
+            self._conn.execute(
+                f"CREATE INDEX IF NOT EXISTS idx_{table}_owner ON {table} (owner_id);"
+            )
 
     def close(self) -> None:
         """Close SQLite connection safely."""

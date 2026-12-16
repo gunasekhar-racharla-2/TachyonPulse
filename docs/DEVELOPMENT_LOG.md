@@ -307,3 +307,27 @@ Completed Phase 9 isolated Customer QA (70 dynamic checks across Chrome, Edge, n
 - **Frontend Production Build (`npm run build`):** Succeeded cleanly in `4.37s`.
 - **Report:** [`docs/PHASE10_DAY1_REPORT.md`](./PHASE10_DAY1_REPORT.md).
 
+---
+
+## 2026-12-16 — Phase 10 Day 2: API Key Management & Multi-Tenant Ownership Isolation
+
+### Summary
+Completed Phase 9 CSWSH security-fix commit (`0358b6d`) and implemented **Phase 10 Day 2** adding scoped API keys (`tpk_...` SHA-256 hashed), verified pre-migration SQLite online backup & `owner_id` schema migrations, explicit `legacy_unowned` historical preservation with audited admin claim endpoints, and consistent `404` horizontal privilege-escalation / IDOR isolation across all resource routes and repositories.
+
+### Day 2 Implemented Modules & Decisions
+- **API Keys (`backend/app/auth/security.py`, `backend/app/auth/service.py`, `backend/app/api/routes/auth.py`, `backend/app/api/dependencies.py`):** Added `tpk_<12hex>.<secret>` key generation returning plaintext secrets once on creation, storing SHA-256 hex hashes (`api_keys` table) checked with `hmac.compare_digest`, `X-API-Key` + `Authorization: Bearer tpk_...` support, role cap enforcement (`403` on elevation), expiration/revocation/inactive-owner rejection (`401`), `last_used_at` tracking, and `DELETE /api/v1/auth/api-keys/{key_id}` revocation (`404` cross-user).
+- **Verified Online Backup & Safe Schema Migration (`backend/app/storage/database.py`):** Before altering legacy SQLite tables lacking `owner_id`, `SQLiteDatabase.initialize()` invokes `sqlite3.Connection.backup()` (`<db>.bak-pre-p10-day2-<ts>`) and verifies `PRAGMA integrity_check == 'ok'`. Historical rows preserve explicit `owner_id = 'legacy_unowned'`; admin inspection/claim requires `/api/v1/auth/legacy/{summary,claim}` and logs `admin_legacy_ownership_claimed`.
+- **Tenant Isolation (`backend/app/storage/repository.py`, `core/session_manager.py`, `profiler/differential.py`, `profiler/watchdog.py`, `routes/{sessions,comparisons,incidents,profilers}.py`, `models/schemas.py`):** Scoped creates, lists, gets, stops, metric reads, snapshot attachments, `cprofile?session_id=`, comparisons, watchdog probes/deletes, incidents, and JSON/HTML exports by `owner_id`, returning consistent `404` on cross-user access and logging deliberate admin `?include_all=true` access (`403` for non-admin).
+- **Bug Fixed During Testing:** Updated Day 2 security log assertions to inspect structured JSON stdout (`capsys`) rather than pytest `caplog` because `configure_logging()` binds root output to a JSON `StreamHandler`.
+
+### Verified Results (Post-Final Code Edit)
+- **Migration Verification:** Verified online `.bak-pre-p10-day2-*` backups + idempotent 5-table migration + backup integrity on isolated temp DB copies and on local `backend/data/tachyonpulse.db`.
+- **Backend (`pytest backend/tests -v`):** **56 passed, 1 warning in 27.17s** (`52` existing + `4` new tests in `backend/tests/test_auth_api_keys_and_isolation_day2.py`).
+- **Frontend (`npm test -- --run`):** **15 passed across 4 test files in 25.04s**.
+- **Frontend Production Build (`npm run build`):** Built cleanly in `6.99s`.
+- **Report:** [`docs/PHASE10_DAY2_REPORT.md`](./PHASE10_DAY2_REPORT.md).
+
+### Remaining Limitations & Day 3 Objectives
+- Global mandatory auth on operational routes & WebSocket ticket authentication remain scheduled for Day 4 (`get_optional_user` preserves pre-Day-4 local/test compatibility until then).
+- **Next (Day 3):** Process profiling permission checks, PID visibility restrictions, CLI `cmdline` redaction, per-user/global session & snapshot quotas, and simulator/CPU safeguards.
+

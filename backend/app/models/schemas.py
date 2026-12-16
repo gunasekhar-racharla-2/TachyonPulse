@@ -304,6 +304,7 @@ class SessionCreateRequest(BaseModel):
 
 class SessionResponse(BaseModel):
     id: str
+    owner_id: str = "legacy_unowned"
     name: str
     target_pid: int
     status: Literal["active", "stopped"]
@@ -343,6 +344,7 @@ class SnapshotCreateRequest(BaseModel):
 
 class SnapshotResponse(BaseModel):
     id: str
+    owner_id: str = "legacy_unowned"
     session_id: str | None = None
     label: str
     snapshot_type: str
@@ -570,6 +572,7 @@ class ComparisonCreateRequest(BaseModel):
 
 class ComparisonSummaryResponse(BaseModel):
     id: str
+    owner_id: str = "legacy_unowned"
     name: str
     baseline_session_id: str
     comparison_session_id: str
@@ -647,6 +650,7 @@ class WatchTargetResponse(BaseModel):
     last_latency_ms: float | None = None
     last_error: str | None = None
     active_incident_id: str | None = None
+    owner_id: str = "legacy_unowned"
 
 
 class HealthCheckResult(BaseModel):
@@ -664,6 +668,7 @@ class HealthCheckResult(BaseModel):
 
 class IncidentResponse(BaseModel):
     id: str
+    owner_id: str = "legacy_unowned"
     target_id: str
     target_name: str
     pid: int | None = None
@@ -779,6 +784,60 @@ class LogoutResponse(BaseModel):
 class UserStatusUpdateRequest(BaseModel):
     is_active: bool | None = None
     role: UserRole | None = None
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=80)
+    role: UserRole | None = None
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _clean_key_name(cls, value: Any) -> Any:
+        return _strip_required_text(value)
+
+
+class ApiKeyResponse(BaseModel):
+    id: str
+    user_id: str
+    name: str
+    key_prefix: str
+    role: UserRole
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_at: datetime
+
+
+class ApiKeyCreatedResponse(BaseModel):
+    api_key: ApiKeyResponse
+    secret_key: str
+
+
+class LegacySummaryResponse(BaseModel):
+    sessions: int = 0
+    snapshots: int = 0
+    comparisons: int = 0
+    incidents: int = 0
+    watch_targets: int = 0
+
+    @property
+    def total(self) -> int:
+        return self.sessions + self.snapshots + self.comparisons + self.incidents + self.watch_targets
+
+
+class LegacyClaimRequest(BaseModel):
+    target_user_id: str = Field(..., min_length=1, max_length=64)
+
+    @field_validator("target_user_id", mode="before")
+    @classmethod
+    def _clean_uid(cls, value: Any) -> Any:
+        return _strip_required_text(value)
+
+
+class LegacyClaimResponse(BaseModel):
+    target_user_id: str
+    claimed_counts: LegacySummaryResponse
 
 
 WsTelemetryMessage.model_rebuild()

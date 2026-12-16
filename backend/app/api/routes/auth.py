@@ -10,7 +10,13 @@ from app.api.dependencies import get_container, get_current_auth, get_current_us
 from app.auth.security import TokenClaims
 from app.core.container import AppContainer
 from app.models.schemas import (
+    ApiKeyCreatedResponse,
+    ApiKeyCreateRequest,
+    ApiKeyResponse,
     BootstrapAdminRequest,
+    LegacyClaimRequest,
+    LegacyClaimResponse,
+    LegacySummaryResponse,
     LoginRequest,
     LogoutResponse,
     TokenResponse,
@@ -113,3 +119,91 @@ async def update_user(
     container: AppContainer = Depends(get_container),
 ) -> UserResponse:
     return await asyncio.to_thread(container.auth_service.update_user, user_id, request)
+
+
+@router.post(
+    "/api-keys",
+    response_model=ApiKeyCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create a scoped API key (secret returned once only)",
+)
+async def create_api_key(
+    request: ApiKeyCreateRequest,
+    user: UserResponse = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> ApiKeyCreatedResponse:
+    return await asyncio.to_thread(
+        container.auth_service.create_api_key,
+        user=user,
+        request=request,
+    )
+
+
+@router.get(
+    "/api-keys",
+    response_model=list[ApiKeyResponse],
+    summary="List API key metadata without secret hashes",
+)
+async def list_api_keys(
+    include_all: bool = Query(default=False),
+    limit: int = Query(default=100, ge=1, le=500),
+    user: UserResponse = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> list[ApiKeyResponse]:
+    return await asyncio.to_thread(
+        container.auth_service.list_api_keys,
+        caller=user,
+        include_all=include_all,
+        limit=limit,
+    )
+
+
+@router.delete(
+    "/api-keys/{key_id}",
+    response_model=ApiKeyResponse,
+    summary="Revoke an API key immediately",
+)
+async def revoke_api_key(
+    key_id: str,
+    admin_override: bool = Query(default=False),
+    user: UserResponse = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> ApiKeyResponse:
+    return await asyncio.to_thread(
+        container.auth_service.revoke_api_key,
+        key_id=key_id,
+        caller=user,
+        admin_override=admin_override,
+    )
+
+
+@router.get(
+    "/legacy/summary",
+    response_model=LegacySummaryResponse,
+    summary="Summarize pre-migration legacy_unowned records (admin only)",
+)
+async def get_legacy_summary(
+    admin: UserResponse = Depends(require_roles("admin")),
+    container: AppContainer = Depends(get_container),
+) -> LegacySummaryResponse:
+    return await asyncio.to_thread(
+        container.auth_service.get_legacy_unowned_summary,
+        admin=admin,
+    )
+
+
+@router.post(
+    "/legacy/claim",
+    response_model=LegacyClaimResponse,
+    summary="Assign legacy_unowned historical records to a specified user (admin only)",
+)
+async def claim_legacy_records(
+    request: LegacyClaimRequest,
+    admin: UserResponse = Depends(require_roles("admin")),
+    container: AppContainer = Depends(get_container),
+) -> LegacyClaimResponse:
+    return await asyncio.to_thread(
+        container.auth_service.claim_legacy_unowned_records,
+        admin=admin,
+        target_user_id=request.target_user_id,
+    )

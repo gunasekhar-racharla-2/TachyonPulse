@@ -21,6 +21,8 @@ _SCRYPT_R = 8
 _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
 _TOKEN_PREFIX = "tp1"
+_API_KEY_PREFIX = "tpk_"
+ROLE_RANK: dict[UserRole, int] = {"viewer": 1, "operator": 2, "admin": 3}
 
 
 def _b64url_encode(raw: bytes) -> str:
@@ -181,6 +183,39 @@ def decode_access_token(
 def generate_ephemeral_secret() -> str:
     """Return a high-entropy process-local fallback secret when development key is unset."""
     return secrets.token_urlsafe(32)
+
+
+def generate_api_key() -> tuple[str, str, str, str]:
+    """Generate a new API key returning `(key_id, prefix, full_token, sha256_hex)`."""
+    key_id = uuid.uuid4().hex[:12]
+    secret = secrets.token_urlsafe(32)
+    prefix = f"{_API_KEY_PREFIX}{key_id}"
+    full_token = f"{prefix}.{secret}"
+    key_hash = hash_api_key_token(full_token)
+    return key_id, prefix, full_token, key_hash
+
+
+def hash_api_key_token(full_token: str) -> str:
+    """Return deterministic SHA-256 hex digest for constant-time API key lookup."""
+    return hashlib.sha256(full_token.strip().encode("utf-8")).hexdigest()
+
+
+def parse_api_key_id(full_token: str) -> str:
+    """Validate syntactic API key structure (`tpk_<12hex>.<secret>`) and extract key ID."""
+    trimmed = full_token.strip()
+    if not trimmed.startswith(_API_KEY_PREFIX) or "." not in trimmed:
+        raise AuthenticationError("Invalid API key format.")
+    prefix_part, secret_part = trimmed.split(".", 1)
+    key_id = prefix_part[len(_API_KEY_PREFIX) :]
+    if len(key_id) != 12 or not key_id.isalnum() or len(secret_part) < 16:
+        raise AuthenticationError("Invalid API key format.")
+    return key_id
+
+
+def verify_api_key_hash(full_token: str, expected_hash_hex: str) -> bool:
+    """Verify full API key token against stored SHA-256 hex hash in constant time."""
+    candidate_hash = hash_api_key_token(full_token)
+    return hmac.compare_digest(candidate_hash, expected_hash_hex)
 
 
 def dummy_password_check(password: str) -> None:
