@@ -95,6 +95,14 @@ class LiveStreamManager:
             min(interval_ms, self._settings.ws_max_interval_ms),
         )
 
+    def _is_origin_allowed(self, origin: str | None) -> bool:
+        """Allow non-browser clients (missing Origin) or configured CORS origins."""
+        if not origin:
+            return True
+        normalized = origin.strip().rstrip("/").lower()
+        allowed = {o.strip().rstrip("/").lower() for o in self._settings.cors_origins}
+        return "*" in allowed or normalized in allowed
+
     async def _send_error(
         self,
         websocket: WebSocket,
@@ -227,6 +235,12 @@ class LiveStreamManager:
         interval_ms: int | None = None,
     ) -> None:
         """Accept, validate, stream telemetry, and handle controls/disconnects for one client."""
+        origin = websocket.headers.get("origin")
+        if not self._is_origin_allowed(origin):
+            logger.warning("Rejected WebSocket connection from untrusted origin: %s", origin)
+            await websocket.close(code=1008)
+            return
+
         if self._shutdown_event.is_set():
             await websocket.close(code=1001)
             return

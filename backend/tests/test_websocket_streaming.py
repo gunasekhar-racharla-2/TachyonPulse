@@ -200,3 +200,26 @@ def test_flamegraph_builders_produce_valid_hierarchies() -> None:
     assert cp_tree.value > 0
     assert cp_tree.children[0].name == "engine.py"
     assert cp_tree.children[0].children[0].name == "compute (:42)"
+
+
+def test_websocket_origin_validation(test_settings: Settings) -> None:
+    import pytest
+
+    app = create_app(test_settings)
+    with TestClient(app) as client:
+        # Untrusted cross-site origin must be rejected before accept() (CSWSH protection).
+        with pytest.raises(Exception):
+            with client.websocket_connect(
+                "/api/v1/ws/metrics",
+                headers={"Origin": "https://evil.example"},
+            ):
+                pass
+
+        # Configured CORS origin must succeed cleanly.
+        trusted_origin = test_settings.cors_origins[0]
+        with client.websocket_connect(
+            "/api/v1/ws/metrics",
+            headers={"Origin": trusted_origin},
+        ) as ws:
+            msg = ws.receive_json()
+            assert msg["type"] == "telemetry"
