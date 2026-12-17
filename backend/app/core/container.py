@@ -66,6 +66,7 @@ def build_container(settings: Settings) -> AppContainer:
         async_profiler=async_profiler,
         thread_profiler=thread_profiler,
         external_pid_profiler=external_pid_profiler,
+        settings=settings,
     )
     started_monotonic = time.monotonic()
     watchdog = HungProcessMonitor(

@@ -86,6 +86,16 @@ class ConflictError(TachyonError):
     error_code = "conflict_error"
 
 
+class QuotaExceededError(TachyonError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    error_code = "quota_exceeded"
+
+
+class PayloadTooLargeError(TachyonError):
+    status_code = status.HTTP_413_CONTENT_TOO_LARGE
+    error_code = "payload_too_large"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Attach structured exception handlers to the FastAPI instance."""
 

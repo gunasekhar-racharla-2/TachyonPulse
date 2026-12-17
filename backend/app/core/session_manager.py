@@ -8,12 +8,14 @@ import logging
 import os
 from datetime import datetime, timezone
 
+from app.core.config import Settings
 from app.core.exceptions import ProcessAccessDeniedError, ProcessNotFoundError
 from app.models.schemas import (
     SessionCreateRequest,
     SessionResponse,
     SnapshotCreateRequest,
     SnapshotResponse,
+    UserResponse,
 )
 from app.profiler.async_profiler import AsyncProfiler
 from app.profiler.external_pid import ExternalPidProfiler
@@ -36,12 +38,14 @@ class SessionManager:
         async_profiler: AsyncProfiler,
         thread_profiler: ThreadProfiler,
         external_pid_profiler: ExternalPidProfiler,
+        settings: Settings | None = None,
     ) -> None:
         self._repo = repository
         self._resource_monitor = resource_monitor
         self._async_profiler = async_profiler
         self._thread_profiler = thread_profiler
         self._external_pid_profiler = external_pid_profiler
+        self._settings = settings or Settings()
         self._active_tasks: dict[str, asyncio.Task[None]] = {}
         self._current_pid = os.getpid()
 
@@ -50,10 +54,16 @@ class SessionManager:
         request: SessionCreateRequest,
         *,
         owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+        caller: UserResponse | None = None,
     ) -> SessionResponse:
-        """Validate target PID, create session in SQLite, and launch sampling loop."""
+        """Validate PID permissions, enforce quotas atomically, create session, and launch loop."""
         target_pid = request.target_pid if request.target_pid is not None else self._current_pid
-        # Validate target PID & permissions before starting session.
+        self._external_pid_profiler.ensure_pid_authorized(
+            target_pid,
+            caller=caller,
+            allow_external=self._settings.allow_external_pid_monitoring,
+            allowed_pids=self._settings.allowed_pids,
+        )
         self._external_pid_profiler.validate_pid(target_pid)
 
         session = await asyncio.to_thread(
@@ -63,16 +73,24 @@ class SessionManager:
             sample_interval_ms=request.sample_interval_ms,
             notes=request.notes,
             owner_id=owner_id,
+            max_per_user=self._settings.max_active_sessions_per_user,
+            max_global=self._settings.max_active_sessions_global,
         )
 
-        # Capture an initial metric sample immediately so new sessions have immediate telemetry.
-        await self._collect_and_persist_once(session.id, target_pid)
-
-        task = asyncio.create_task(
-            self._session_loop(session.id, target_pid, request.sample_interval_ms),
-            name=f"tachyon-session-{session.id[:8]}",
-        )
-        self._active_tasks[session.id] = task
+        try:
+            await self._collect_and_persist_once(session.id, target_pid)
+            task = asyncio.create_task(
+                self._session_loop(session.id, target_pid, request.sample_interval_ms),
+                name=f"tachyon-session-{session.id[:8]}",
+            )
+            self._active_tasks[session.id] = task
+        except Exception:
+            await asyncio.to_thread(
+                self._repo.stop_session,
+                session.id,
+                append_note="Auto-stopped due to session initialization failure.",
+            )
+            raise
         return await asyncio.to_thread(self._repo.get_session, session.id)
 
     async def stop_session(
@@ -112,8 +130,9 @@ class SessionManager:
         *,
         owner_id: str = LEGACY_UNOWNED_OWNER_ID,
         enforce_session_owner: str | None = None,
+        caller: UserResponse | None = None,
     ) -> SnapshotResponse:
-        """Capture an on-demand diagnostic snapshot and persist it in SQLite."""
+        """Capture an on-demand diagnostic snapshot and enforce payload/quota limits."""
         target_pid = self._current_pid
         if request.session_id is not None:
             session = await asyncio.to_thread(
@@ -122,6 +141,13 @@ class SessionManager:
                 owner_id=enforce_session_owner,
             )
             target_pid = session.target_pid
+
+        self._external_pid_profiler.ensure_pid_authorized(
+            target_pid,
+            caller=caller,
+            allow_external=self._settings.allow_external_pid_monitoring,
+            allowed_pids=self._settings.allowed_pids,
+        )
 
         payload: dict[str, object] = {}
         if request.include_resources:
@@ -140,7 +166,11 @@ class SessionManager:
                 )
                 payload["threads"] = thread_snap.model_dump(mode="json")
         else:
-            proc_meta = self._external_pid_profiler.get_process_metadata(target_pid)
+            proc_meta = self._external_pid_profiler.redact_metadata(
+                self._external_pid_profiler.get_process_metadata(target_pid),
+                caller=caller,
+                redact_sensitive=self._settings.redact_sensitive_process_data,
+            )
             payload["process_metadata"] = proc_meta.model_dump(mode="json")
 
         metadata = {
@@ -157,6 +187,8 @@ class SessionManager:
             payload=payload,
             owner_id=owner_id,
             enforce_session_owner=enforce_session_owner,
+            max_payload_bytes=self._settings.max_snapshot_payload_bytes,
+            max_snapshots_per_user=self._settings.max_snapshots_per_user,
         )
 
     async def _session_loop(

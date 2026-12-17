@@ -6,13 +6,19 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
+from app.api.dependencies import (
+    get_container,
+    get_optional_user,
+    require_mutation_role,
+    resolve_owner_scope,
+)
 from app.core.container import AppContainer
 from app.models.schemas import (
     ComparisonCreateRequest,
     ComparisonResultResponse,
     ComparisonSummaryResponse,
     UserResponse,
+    sanitize_resource_id,
 )
 from app.profiler.report_html import render_comparison_html_report
 
@@ -30,6 +36,7 @@ async def create_comparison(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> ComparisonResultResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="comparison creation")
     create_owner, filter_owner = resolve_owner_scope(caller, resource_label="comparisons")
     return await asyncio.to_thread(
         container.differential_profiler.compare_sessions,
@@ -87,10 +94,11 @@ async def download_comparison_report(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    safe_id = sanitize_resource_id(comparison_id)
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="comparisons")
     result = await asyncio.to_thread(
         container.repository.get_comparison,
-        comparison_id,
+        safe_id,
         owner_id=filter_owner,
     )
     html_body = render_comparison_html_report(result)
@@ -98,6 +106,6 @@ async def download_comparison_report(
         content=html_body,
         media_type="text/html; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="tachyonpulse-comparison-{comparison_id[:12]}.html"'
+            "Content-Disposition": f'attachment; filename="tachyonpulse-comparison-{safe_id[:12]}.html"'
         },
     )

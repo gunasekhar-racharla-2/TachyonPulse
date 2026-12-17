@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
+import socket
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -416,11 +418,24 @@ def test_cross_user_isolation_and_idor_matrix(
             headers=alice_h,
             json={"baseline_session_id": s_a1["id"], "comparison_session_id": s_a2["id"]},
         ).json()
-        wt_a = client.post(
+        with socket.socket() as unused_sock:
+            unused_sock.bind(("127.0.0.1", 0))
+            closed_port = unused_sock.getsockname()[1]
+        wt_a_resp = client.post(
             "/api/v1/incidents/targets",
             headers=alice_h,
-            json={"name": "alice-wt", "pid": 99999992, "cooldown_sec": 1},
-        ).json()
+            json={
+                "name": "alice-wt",
+                "pid": os.getpid(),
+                "health_url": f"http://127.0.0.1:{closed_port}/health",
+                "timeout_ms": 200,
+                "failure_threshold": 1,
+                "check_event_loop": False,
+                "cooldown_sec": 1,
+            },
+        )
+        assert wt_a_resp.status_code == 201, wt_a_resp.text
+        wt_a = wt_a_resp.json()
         chk_a = client.post(f"/api/v1/incidents/targets/{wt_a['id']}/check", headers=alice_h).json()
         inc_a_id = chk_a["incident_id"]
 

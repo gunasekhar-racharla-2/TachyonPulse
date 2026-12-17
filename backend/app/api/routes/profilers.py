@@ -7,8 +7,14 @@ import asyncio
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
+from app.api.dependencies import (
+    get_container,
+    get_optional_user,
+    require_mutation_role,
+    resolve_owner_scope,
+)
 from app.core.container import AppContainer
+from app.core.exceptions import AuthenticationError, AuthorizationError
 from app.models.schemas import (
     AsyncMetricsSnapshot,
     CProfileRunRequest,
@@ -47,8 +53,10 @@ async def get_async_metrics(
 )
 async def update_async_config(
     config: AsyncConfigUpdate,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> AsyncMetricsSnapshot:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="async config update")
     if config.lag_threshold_ms is not None:
         container.async_profiler.lag_threshold_ms = config.lag_threshold_ms
     if config.probe_interval_ms is not None:
@@ -63,8 +71,24 @@ async def update_async_config(
 )
 async def simulate_async_workload(
     request: WorkloadSimulationRequest | None = None,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> WorkloadSimulationResponse:
+    if container.settings.environment == "production":
+        if caller is None:
+            raise AuthenticationError("Authentication required in production.")
+        if not container.settings.allow_workload_simulator:
+            raise AuthorizationError(
+                "Workload simulator is disabled in production.",
+                details={"environment": container.settings.environment},
+            )
+    if caller is not None:
+        require_mutation_role(caller, allowed_roles=("admin",), operation="async workload simulation")
+    elif not container.settings.allow_workload_simulator:
+        raise AuthorizationError(
+            "Workload simulator is disabled by configuration.",
+            details={"environment": container.settings.environment},
+        )
     params = request or WorkloadSimulationRequest()
     return await container.workload_simulator.run(params)
 
@@ -89,8 +113,17 @@ async def get_thread_metrics(
 )
 async def get_resource_metrics(
     pid: int | None = Query(default=None),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> ResourceMetricsSnapshot:
+    if pid is not None:
+        await asyncio.to_thread(
+            container.external_pid_profiler.ensure_pid_authorized,
+            pid,
+            caller=caller,
+            allow_external=container.settings.allow_external_pid_monitoring,
+            allowed_pids=container.settings.allowed_pids,
+        )
     return await asyncio.to_thread(container.resource_monitor.collect, pid)
 
 
@@ -104,6 +137,7 @@ async def run_cprofile_capture(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> CProfileRunResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="cProfile capture")
     params = request or CProfileRunRequest()
     create_owner, filter_owner = resolve_owner_scope(caller, resource_label="sessions")
     if params.session_id is not None:
@@ -128,6 +162,8 @@ async def run_cprofile_capture(
             payload=result.model_dump(mode="json"),
             owner_id=create_owner,
             enforce_session_owner=filter_owner,
+            max_payload_bytes=container.settings.max_snapshot_payload_bytes,
+            max_snapshots_per_user=container.settings.max_snapshots_per_user,
         )
         result.snapshot_id = snapshot.id
     return result

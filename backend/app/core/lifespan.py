@@ -21,6 +21,12 @@ async def app_lifespan(app: FastAPI) -> AsyncIterator[None]:
     container = build_container(settings)
     container.database.initialize()
     container.auth_service.ensure_bootstrap_admin()
+    stale_stopped = container.repository.stop_stale_active_sessions()
+    if stale_stopped:
+        logger.warning(
+            "Stopped %d stale active profiling session(s) left from a previous shutdown.",
+            stale_stopped,
+        )
     container.async_profiler.start()
     container.watchdog.restore_targets()
     container.watchdog.start()

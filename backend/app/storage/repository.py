@@ -8,7 +8,12 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from app.core.exceptions import ConflictError, ResourceNotFoundError
+from app.core.exceptions import (
+    ConflictError,
+    PayloadTooLargeError,
+    QuotaExceededError,
+    ResourceNotFoundError,
+)
 from app.models.schemas import (
     ApiKeyResponse,
     ComparisonResultResponse,
@@ -48,12 +53,35 @@ class ProfilerRepository:
         sample_interval_ms: int,
         notes: str | None = None,
         owner_id: str = LEGACY_UNOWNED_OWNER_ID,
+        max_per_user: int | None = None,
+        max_global: int | None = None,
     ) -> SessionResponse:
         session_id = uuid.uuid4().hex
         created_at = datetime.now(timezone.utc)
         created_iso = created_at.isoformat()
 
         def _op(conn: sqlite3.Connection) -> None:
+            if max_global is not None:
+                row_g = conn.execute(
+                    "SELECT COUNT(*) FROM profiling_sessions WHERE status = 'active'"
+                ).fetchone()
+                active_global = int(row_g[0]) if row_g else 0
+                if active_global >= max_global:
+                    raise QuotaExceededError(
+                        f"Global active profiling session quota ({max_global}) reached.",
+                        details={"active_global": active_global, "max_global": max_global},
+                    )
+            if max_per_user is not None and owner_id != LEGACY_UNOWNED_OWNER_ID:
+                row_u = conn.execute(
+                    "SELECT COUNT(*) FROM profiling_sessions WHERE status = 'active' AND owner_id = ?",
+                    (owner_id,),
+                ).fetchone()
+                active_user = int(row_u[0]) if row_u else 0
+                if active_user >= max_per_user:
+                    raise QuotaExceededError(
+                        f"Per-user active profiling session quota ({max_per_user}) reached.",
+                        details={"active_user": active_user, "max_per_user": max_per_user},
+                    )
             conn.execute(
                 """
                 INSERT INTO profiling_sessions
@@ -77,6 +105,29 @@ class ProfilerRepository:
             metrics_count=0,
             snapshots_count=0,
         )
+
+    def stop_stale_active_sessions(self) -> int:
+        """Mark leftover active sessions from an unclean prior shutdown as stopped on startup."""
+        stopped_iso = datetime.now(timezone.utc).isoformat()
+        note_line = "Auto-stopped on startup: previous runtime exited before stopping session."
+
+        def _op(conn: sqlite3.Connection) -> int:
+            cur = conn.execute(
+                """
+                UPDATE profiling_sessions
+                SET status = 'stopped',
+                    stopped_at = COALESCE(stopped_at, ?),
+                    notes = CASE
+                        WHEN notes IS NULL OR notes = '' THEN ?
+                        ELSE notes || char(10) || ?
+                    END
+                WHERE status = 'active'
+                """,
+                (stopped_iso, note_line, note_line),
+            )
+            return int(cur.rowcount)
+
+        return self._db.run_in_tx(_op)
 
     def stop_session(
         self,
@@ -323,16 +374,39 @@ class ProfilerRepository:
         payload: dict[str, Any],
         owner_id: str = LEGACY_UNOWNED_OWNER_ID,
         enforce_session_owner: str | None = None,
+        max_payload_bytes: int | None = None,
+        max_snapshots_per_user: int | None = None,
     ) -> SnapshotResponse:
         snapshot_id = uuid.uuid4().hex
         created_at = datetime.now(timezone.utc)
         created_iso = created_at.isoformat()
         meta_json = json.dumps(metadata, default=str)
         payload_json = json.dumps(payload, default=str)
+        payload_bytes = len(payload_json.encode("utf-8"))
+        if max_payload_bytes is not None and payload_bytes > max_payload_bytes:
+            raise PayloadTooLargeError(
+                f"Snapshot payload size ({payload_bytes} bytes) exceeds limit ({max_payload_bytes} bytes).",
+                details={"payload_bytes": payload_bytes, "max_snapshot_payload_bytes": max_payload_bytes},
+            )
 
         def _op(conn: sqlite3.Connection) -> None:
             if session_id is not None:
                 self._fetch_session_row(conn, session_id, owner_id=enforce_session_owner)
+            if (
+                max_snapshots_per_user is not None
+                and snapshot_type == "manual"
+                and owner_id != LEGACY_UNOWNED_OWNER_ID
+            ):
+                row_s = conn.execute(
+                    "SELECT COUNT(*) FROM snapshots WHERE owner_id = ? AND snapshot_type = 'manual'",
+                    (owner_id,),
+                ).fetchone()
+                snap_cnt = int(row_s[0]) if row_s else 0
+                if snap_cnt >= max_snapshots_per_user:
+                    raise QuotaExceededError(
+                        f"Per-user snapshot quota ({max_snapshots_per_user}) reached.",
+                        details={"count": snap_cnt, "max_snapshots_per_user": max_snapshots_per_user},
+                    )
             conn.execute(
                 """
                 INSERT INTO snapshots

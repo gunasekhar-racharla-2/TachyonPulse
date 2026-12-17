@@ -8,7 +8,7 @@ import pstats
 import time
 from datetime import datetime, timezone
 
-from app.core.exceptions import ProfilerValidationError
+from app.core.exceptions import ProfilerValidationError, QuotaExceededError
 from app.models.schemas import CProfileRecord, CProfileRunResponse
 from app.profiler.flamegraph import build_flamegraph_from_cprofile
 
@@ -34,9 +34,9 @@ class CProfileRunner:
             )
 
         if self._lock.locked():
-            raise ProfilerValidationError(
+            raise QuotaExceededError(
                 "A cProfile capture is already in progress.",
-                details={},
+                details={"max_concurrent_captures": 1},
             )
 
         async with self._lock:

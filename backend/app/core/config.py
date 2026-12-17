@@ -57,6 +57,17 @@ class Settings(BaseSettings):
     max_captured_stack_frames: int = Field(default=32, ge=1, le=256)
     cprofile_max_duration_sec: float = Field(default=10.0, ge=0.1, le=60.0)
 
+    # Process Security & Resource Quotas (Phase 10 Day 3)
+    allow_external_pid_monitoring: bool = True
+    allowed_pids: list[int] = Field(default_factory=list)
+    redact_sensitive_process_data: bool = True
+    max_active_sessions_per_user: int = Field(default=3, ge=1, le=50)
+    max_active_sessions_global: int = Field(default=10, ge=1, le=200)
+    max_snapshots_per_user: int = Field(default=100, ge=5, le=5000)
+    max_snapshot_payload_bytes: int = Field(default=524288, ge=1024, le=10485760)
+    max_request_body_bytes: int = Field(default=1048576, ge=4096, le=10485760)
+    allow_workload_simulator: bool = False
+
     ws_default_interval_ms: int = Field(default=2000, ge=500, le=10000)
     ws_min_interval_ms: int = Field(default=500, ge=100, le=5000)
     ws_max_interval_ms: int = Field(default=10000, ge=1000, le=60000)
@@ -117,6 +128,11 @@ class Settings(BaseSettings):
         if self.environment == "production" and not (self.auth_secret_key and self.auth_secret_key.strip()):
             raise RuntimeError(
                 "Unsafe configuration: TACHYON_AUTH_SECRET_KEY must be set explicitly in production."
+            )
+        if self.max_active_sessions_per_user > self.max_active_sessions_global:
+            raise RuntimeError(
+                "Invalid configuration: TACHYON_MAX_ACTIVE_SESSIONS_PER_USER cannot exceed "
+                "TACHYON_MAX_ACTIVE_SESSIONS_GLOBAL."
             )
 
 

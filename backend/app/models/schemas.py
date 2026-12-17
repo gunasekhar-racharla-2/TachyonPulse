@@ -193,10 +193,10 @@ class AsyncMetricsSnapshot(BaseModel):
 
 
 class WorkloadSimulationRequest(BaseModel):
-    non_blocking_tasks: int = Field(default=3, ge=0, le=50)
-    non_blocking_duration_ms: int = Field(default=200, ge=10, le=5000)
-    blocking_tasks: int = Field(default=1, ge=0, le=10)
-    blocking_duration_ms: int = Field(default=120, ge=10, le=2000)
+    non_blocking_tasks: int = Field(default=3, ge=0, le=30)
+    non_blocking_duration_ms: int = Field(default=200, ge=10, le=3000)
+    blocking_tasks: int = Field(default=1, ge=0, le=5)
+    blocking_duration_ms: int = Field(default=120, ge=10, le=1000)
     raise_sample_exception: bool = False
 
 
@@ -209,6 +209,10 @@ class WorkloadSimulationResponse(BaseModel):
     exception_task_triggered: bool
     observed_max_lag_ms: float
     blocker_events_detected: int
+    simulated: bool = True
+    simulation_notice: str = (
+        "Synthetic sandbox workload triggered intentionally; not external application telemetry."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -385,6 +389,10 @@ class CProfileRunResponse(BaseModel):
     top_functions: list[CProfileRecord]
     snapshot_id: str | None = None
     flamegraph: FlameNode | None = None
+    overhead_warning: str = (
+        "CPU tracing (cProfile) imposes significant instrumentation overhead while active; "
+        "use short bounded captures in production."
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -838,6 +846,21 @@ class LegacyClaimRequest(BaseModel):
 class LegacyClaimResponse(BaseModel):
     target_user_id: str
     claimed_counts: LegacySummaryResponse
+
+
+_SAFE_RESOURCE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def sanitize_resource_id(resource_id: str) -> str:
+    """Validate identifier format to block path-traversal and unsafe header filenames."""
+    if not _SAFE_RESOURCE_ID_RE.match(resource_id):
+        from app.core.exceptions import ResourceNotFoundError
+
+        raise ResourceNotFoundError(
+            "Requested resource identifier is invalid or not found.",
+            details={},
+        )
+    return resource_id
 
 
 WsTelemetryMessage.model_rebuild()

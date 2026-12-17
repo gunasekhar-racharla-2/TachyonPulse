@@ -21,6 +21,7 @@ def test_settings(tmp_path: Path) -> Settings:
         db_path=str(tmp_path / "test_tachyonpulse.db"),
         default_sample_interval_ms=100,
         event_loop_lag_threshold_ms=25.0,
+        allow_workload_simulator=True,
     )
 
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -18,6 +19,7 @@ import psutil
 
 from app.core.capabilities import detect_capabilities
 from app.core.exceptions import (
+    AuthorizationError,
     InvalidPidError,
     ProcessAccessDeniedError,
     ProcessNotFoundError,
@@ -30,10 +32,74 @@ from app.models.schemas import (
     StackSampleBatch,
     StackSampleSnapshot,
     ThreadStackSample,
+    UserResponse,
 )
 from app.profiler.flamegraph import build_flamegraph_from_stack_samples
 
 _PYTHON_NAME_PREFIXES = ("python", "pypy", "uvicorn", "gunicorn", "pytest", "py.exe", "pyw.exe")
+_SENSITIVE_ARG_NAMES = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api-key",
+    "api_key",
+    "apikey",
+    "auth",
+    "credential",
+    "private-key",
+    "private_key",
+)
+_SENSITIVE_KV_RE = re.compile(
+    r"(?i)\b([A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|AUTH|CREDENTIAL)[A-Z0-9_]*)=([^\s]+)"
+)
+_SENSITIVE_FLAG_EQ_RE = re.compile(
+    r"(?i)^(--?(?:password|passwd|secret|token|api-key|api_key|apikey|auth|credential|private-key|private_key))=(.+)$"
+)
+_URL_CREDS_RE = re.compile(r"([a-zA-Z][a-zA-Z0-9+.-]*://[^:/\s@]+:)([^@\s]+)(@)")
+_WIN_USER_PATH_RE = re.compile(r"(?i)[A-Za-z]:\\+Users\\+[^\\\s/\"']+")
+_POSIX_USER_PATH_RE = re.compile(r"/(?:home|Users)/[^/\s\"']+")
+
+
+def redact_sensitive_paths(value: str) -> str:
+    """Replace local OS user home directory paths with `<user-home>`."""
+    out = _WIN_USER_PATH_RE.sub(r"<user-home>", value)
+    out = _POSIX_USER_PATH_RE.sub(r"<user-home>", out)
+    return out
+
+
+def redact_cli_arg(arg: str, *, redact_paths: bool = True) -> str:
+    """Scrub secret values, URL passwords, and optionally user paths from a CLI token."""
+    out = arg
+    m_flag = _SENSITIVE_FLAG_EQ_RE.match(out)
+    if m_flag:
+        out = f"{m_flag.group(1)}=<redacted>"
+    out = _SENSITIVE_KV_RE.sub(r"\1=<redacted>", out)
+    out = _URL_CREDS_RE.sub(r"\1<redacted>\3", out)
+    if redact_paths:
+        out = redact_sensitive_paths(out)
+    return out
+
+
+def redact_cmdline(cmdline: list[str], *, redact_paths: bool = True) -> list[str]:
+    """Redact sensitive CLI flag arguments (both `--flag=val` and `--flag val`) and paths."""
+    redacted: list[str] = []
+    redact_next = False
+    for token in cmdline:
+        if redact_next:
+            redacted.append("<redacted>")
+            redact_next = False
+            continue
+        lowered = token.lower().lstrip("-")
+        if "=" not in token and any(
+            lowered == key or lowered.endswith(f"-{key}") or lowered.endswith(f"_{key}")
+            for key in _SENSITIVE_ARG_NAMES
+        ):
+            redacted.append(redact_sensitive_paths(token) if redact_paths else token)
+            redact_next = True
+            continue
+        redacted.append(redact_cli_arg(token, redact_paths=redact_paths))
+    return redacted
 
 
 def _looks_like_python_process(name: str, exe: str | None, cmdline: list[str]) -> bool:
@@ -54,11 +120,154 @@ class ExternalPidProfiler:
 
     def __init__(self) -> None:
         self._current_pid = os.getpid()
+        try:
+            self._current_username = psutil.Process(self._current_pid).username()
+        except psutil.Error:
+            self._current_username = None
         self._cache_lock = threading.Lock()
         self._static_meta_cache: OrderedDict[
             tuple[int, float], tuple[int | None, str | None, list[str], str | None, str | None]
         ] = OrderedDict()
         self._proc_cpu_cache: OrderedDict[int, tuple[psutil.Process, float]] = OrderedDict()
+
+    def ensure_pid_authorized(
+        self,
+        pid: int,
+        *,
+        caller: UserResponse | None,
+        allow_external: bool = True,
+        allowed_pids: list[int] | None = None,
+    ) -> None:
+        """Enforce PID inspection policy cleanly without allowing PID existence enumeration."""
+        if pid <= 0:
+            raise InvalidPidError(
+                f"PID must be a positive integer, received {pid}.",
+                details={"pid": pid},
+            )
+        if caller is None or caller.role == "admin":
+            return
+
+        explicit_allow = set(allowed_pids or [])
+        if pid == self._current_pid or pid in explicit_allow:
+            return
+
+        if caller.role == "viewer" or not allow_external:
+            raise AuthorizationError(
+                "Access to inspect this target PID is denied by security policy.",
+                details={"pid": pid, "role": caller.role},
+            )
+
+        # Operator with external monitoring enabled: still block non-owned/system PIDs uniformly
+        # without revealing existence differences across missing vs protected PIDs.
+        try:
+            proc = psutil.Process(pid)
+            proc_user = self._safe_call(proc.username)
+            if (
+                self._current_username
+                and proc_user
+                and proc_user.lower() != self._current_username.lower()
+            ):
+                raise AuthorizationError(
+                    "Access to inspect this target PID is denied by security policy.",
+                    details={"pid": pid, "role": caller.role},
+                )
+        except psutil.AccessDenied as exc:
+            raise AuthorizationError(
+                "Access to inspect this target PID is denied by security policy.",
+                details={"pid": pid, "role": caller.role},
+            ) from exc
+        except psutil.NoSuchProcess as exc:
+            raise AuthorizationError(
+                "Access to inspect this target PID is denied by security policy.",
+                details={"pid": pid, "role": caller.role},
+            ) from exc
+
+    def _is_summary_visible(
+        self,
+        summary: ProcessSummary,
+        *,
+        caller: UserResponse | None,
+        allow_external: bool,
+        allowed_pids: list[int] | None,
+    ) -> bool:
+        if caller is None or caller.role == "admin":
+            return True
+        explicit_allow = set(allowed_pids or [])
+        if summary.is_current_process or summary.pid in explicit_allow:
+            return True
+        if caller.role == "viewer" or not allow_external:
+            return False
+        if not summary.accessible:
+            return False
+        if (
+            self._current_username
+            and summary.username
+            and summary.username.lower() != self._current_username.lower()
+        ):
+            return False
+        return True
+
+    @staticmethod
+    def redact_summary(
+        summary: ProcessSummary,
+        *,
+        caller: UserResponse | None,
+        redact_sensitive: bool = True,
+    ) -> ProcessSummary:
+        """Apply role-based redaction of sensitive CLI args, paths, and usernames."""
+        if caller is not None and caller.role == "admin":
+            return summary
+        if caller is None and not redact_sensitive:
+            return summary
+        if caller is not None and caller.role == "viewer":
+            return summary.model_copy(
+                update={
+                    "username": "<redacted>" if summary.username else None,
+                    "cmdline_preview": f"{summary.name} <redacted>" if summary.cmdline_preview else None,
+                }
+            )
+        # Non-admin operator or redacted mode: scrub secrets and local home paths
+        clean_preview = (
+            " ".join(redact_cmdline(summary.cmdline_preview.split(" "), redact_paths=True))[:200]
+            if summary.cmdline_preview
+            else None
+        )
+        return summary.model_copy(
+            update={
+                "username": "<redacted>" if caller is not None and summary.username else summary.username,
+                "cmdline_preview": clean_preview,
+            }
+        )
+
+    @staticmethod
+    def redact_metadata(
+        metadata: ProcessMetadata,
+        *,
+        caller: UserResponse | None,
+        redact_sensitive: bool = True,
+    ) -> ProcessMetadata:
+        """Redact sensitive arguments, environment secrets, usernames, and paths for non-admins."""
+        if caller is not None and caller.role == "admin":
+            return metadata
+        if caller is None and not redact_sensitive:
+            return metadata
+        if caller is not None and caller.role == "viewer":
+            return metadata.model_copy(
+                update={
+                    "exe": redact_sensitive_paths(metadata.exe) if metadata.exe else None,
+                    "cwd": "<redacted>",
+                    "username": "<redacted>",
+                    "cmdline": [Path(metadata.cmdline[0]).name, "<redacted>"] if metadata.cmdline else [],
+                }
+            )
+        return metadata.model_copy(
+            update={
+                "exe": redact_sensitive_paths(metadata.exe) if metadata.exe else None,
+                "cwd": redact_sensitive_paths(metadata.cwd) if metadata.cwd and caller is None else ("<redacted>" if caller is not None else None),
+                "username": "<redacted>" if caller is not None and metadata.username else metadata.username,
+                "cmdline": redact_cmdline(metadata.cmdline, redact_paths=True),
+            }
+        )
 
     def _reuse_cached_process(self, proc: psutil.Process, create_time: float) -> psutil.Process:
         """Reuse cached psutil.Process instance per PID/create_time so CPU deltas stay meaningful."""
@@ -133,6 +342,10 @@ class ExternalPidProfiler:
         *,
         limit: int = 100,
         include_inaccessible: bool = True,
+        caller: UserResponse | None = None,
+        allow_external: bool = True,
+        allowed_pids: list[int] | None = None,
+        redact_sensitive: bool = True,
     ) -> list[ProcessSummary]:
         """Discover running Python processes using fast two-stage psutil filtering."""
         results: list[ProcessSummary] = []
@@ -206,8 +419,18 @@ class ExternalPidProfiler:
                 continue
 
         # Ensure current process always appears first for convenience.
-        results.sort(key=lambda item: (not item.is_current_process, item.pid))
-        return results
+        filtered = [
+            self.redact_summary(item, caller=caller, redact_sensitive=redact_sensitive)
+            for item in results
+            if self._is_summary_visible(
+                item,
+                caller=caller,
+                allow_external=allow_external,
+                allowed_pids=allowed_pids,
+            )
+        ]
+        filtered.sort(key=lambda item: (not item.is_current_process, item.pid))
+        return filtered
 
     def get_process_metadata(self, pid: int) -> ProcessMetadata:
         """Capture detailed metadata and attachment capability for a target PID."""

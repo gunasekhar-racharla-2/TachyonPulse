@@ -6,7 +6,12 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Query, status
 
-from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
+from app.api.dependencies import (
+    get_container,
+    get_optional_user,
+    require_mutation_role,
+    resolve_owner_scope,
+)
 from app.core.container import AppContainer
 from app.models.schemas import (
     HealthCheckResult,
@@ -49,6 +54,15 @@ async def create_watch_target(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> WatchTargetResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="watch target registration")
+    if request.pid is not None:
+        await asyncio.to_thread(
+            container.external_pid_profiler.ensure_pid_authorized,
+            request.pid,
+            caller=caller,
+            allow_external=container.settings.allow_external_pid_monitoring,
+            allowed_pids=container.settings.allowed_pids,
+        )
     create_owner, _ = resolve_owner_scope(caller, resource_label="watch_targets")
     return await asyncio.to_thread(
         container.watchdog.register_target, request, owner_id=create_owner
@@ -66,6 +80,7 @@ async def delete_watch_target(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> None:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="watch target deletion")
     _, filter_owner = resolve_owner_scope(
         caller, include_all=include_all, resource_label="watch_targets"
     )
@@ -83,6 +98,7 @@ async def run_target_health_check(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> HealthCheckResult:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="watch target check")
     _, filter_owner = resolve_owner_scope(
         caller, include_all=include_all, resource_label="watch_targets"
     )
@@ -153,6 +169,7 @@ async def update_incident_status(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> IncidentResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="incident update")
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
     return await asyncio.to_thread(
         container.repository.update_incident_status,

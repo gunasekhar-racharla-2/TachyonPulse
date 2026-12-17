@@ -7,7 +7,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
-from app.api.dependencies import get_container, get_optional_user, resolve_owner_scope
+from app.api.dependencies import (
+    get_container,
+    get_optional_user,
+    require_mutation_role,
+    resolve_owner_scope,
+)
 from app.core.container import AppContainer
 from app.models.schemas import (
     MetricRecord,
@@ -17,6 +22,7 @@ from app.models.schemas import (
     SnapshotCreateRequest,
     SnapshotResponse,
     UserResponse,
+    sanitize_resource_id,
 )
 from app.profiler.differential import summarize_session_from_storage
 from app.profiler.report_html import (
@@ -38,8 +44,11 @@ async def create_session(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="session creation")
     create_owner, _ = resolve_owner_scope(caller, resource_label="sessions")
-    return await container.session_manager.start_session(request, owner_id=create_owner)
+    return await container.session_manager.start_session(
+        request, owner_id=create_owner, caller=caller
+    )
 
 
 @router.get("/sessions", response_model=list[SessionResponse], summary="List profiling sessions")
@@ -114,11 +123,12 @@ async def export_session_report(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    safe_id = sanitize_resource_id(session_id)
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
     detail = await asyncio.to_thread(
         _build_session_detail,
         container,
-        session_id,
+        safe_id,
         metrics_limit=500,
         snapshots_limit=100,
         owner_id=filter_owner,
@@ -129,14 +139,14 @@ async def export_session_report(
             content=html_body,
             media_type="text/html; charset=utf-8",
             headers={
-                "Content-Disposition": f'attachment; filename="tachyonpulse-session-{session_id}.html"',
+                "Content-Disposition": f'attachment; filename="tachyonpulse-session-{safe_id}.html"',
             },
         )
     return Response(
         content=detail.model_dump_json(indent=2),
         media_type="application/json",
         headers={
-            "Content-Disposition": f'attachment; filename="tachyonpulse-session-{session_id}.json"',
+            "Content-Disposition": f'attachment; filename="tachyonpulse-session-{safe_id}.json"',
         },
     )
 
@@ -152,6 +162,7 @@ async def stop_session(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="session stop")
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
     return await container.session_manager.stop_session(session_id, owner_id=filter_owner)
 
@@ -190,12 +201,14 @@ async def create_snapshot(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> SnapshotResponse:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="snapshot creation")
     params = request or SnapshotCreateRequest()
     create_owner, filter_owner = resolve_owner_scope(caller, resource_label="snapshots")
     return await container.session_manager.capture_snapshot(
         params,
         owner_id=create_owner,
         enforce_session_owner=filter_owner,
+        caller=caller,
     )
 
 
@@ -248,10 +261,11 @@ async def export_snapshot(
     caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    safe_id = sanitize_resource_id(snapshot_id)
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
     snapshot = await asyncio.to_thread(
         container.repository.get_snapshot,
-        snapshot_id,
+        safe_id,
         owner_id=filter_owner,
     )
     if format == "html":
@@ -260,13 +274,13 @@ async def export_snapshot(
             content=html_body,
             media_type="text/html; charset=utf-8",
             headers={
-                "Content-Disposition": f'attachment; filename="tachyonpulse-snapshot-{snapshot_id[:12]}.html"'
+                "Content-Disposition": f'attachment; filename="tachyonpulse-snapshot-{safe_id[:12]}.html"'
             },
         )
     return Response(
         content=snapshot.model_dump_json(indent=2),
         media_type="application/json; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="tachyonpulse-snapshot-{snapshot_id[:12]}.json"'
+            "Content-Disposition": f'attachment; filename="tachyonpulse-snapshot-{safe_id[:12]}.json"'
         },
     )

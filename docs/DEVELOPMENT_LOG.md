@@ -331,3 +331,25 @@ Completed Phase 9 CSWSH security-fix commit (`0358b6d`) and implemented **Phase 
 - Global mandatory auth on operational routes & WebSocket ticket authentication remain scheduled for Day 4 (`get_optional_user` preserves pre-Day-4 local/test compatibility until then).
 - **Next (Day 3):** Process profiling permission checks, PID visibility restrictions, CLI `cmdline` redaction, per-user/global session & snapshot quotas, and simulator/CPU safeguards.
 
+---
+
+## 2026-12-16 — Phase 10 Day 3: Process Security, Redaction, Resource Quotas & CPU/Simulator Safeguards
+Implemented **Phase 10 Day 3** to protect host process metadata, eliminate PID enumeration oracles, enforce atomic profiling session and snapshot limits, and harden expensive profiling/simulation endpoints.
+
+### Day 3 Implemented Modules & Policies
+- **PID Authorization & Redaction (`backend/app/profiler/external_pid.py`, `backend/app/api/routes/processes.py`):** Added `ensure_pid_authorized` (uniform `403 AuthorizationError` returned before process-existence probing for `viewer`, disabled `allow_external_pid_monitoring`, missing/protected OS PIDs, or mismatched OS user), `_is_summary_visible`, and `redact_cmdline` / `redact_cli_arg` / `redact_sensitive_paths` (`<redacted>`, `<user-home>`) for non-admin `ProcessSummary` and `ProcessMetadata` views.
+- **Atomic Session Quotas & Stale Recovery (`backend/app/storage/repository.py`, `backend/app/core/session_manager.py`, `backend/app/core/container.py`, `backend/app/core/lifespan.py`):** Enforced per-user (`max_active_sessions_per_user=3`) and global (`max_active_sessions_global=10`) active session caps atomically inside `SQLiteDatabase.run_in_tx()`, returning `429 QuotaExceededError`, releasing slots on stop/failure rollback, and auto-stopping stale `'active'` rows via `stop_stale_active_sessions()` at startup.
+- **Snapshot, Body Size & Export Path Protections (`backend/app/main.py`, `backend/app/core/exceptions.py`, `backend/app/models/schemas.py`, `backend/app/profiler/watchdog.py`, `routes/{sessions,snapshots/comparisons,incidents}.py`):** Added `enforce_request_size_limit` HTTP middleware (`1 MiB` -> `413`), serialized snapshot size check (`512 KiB` -> `413` with compact watchdog fallback), per-user manual snapshot quota (`100` -> `429`), and `sanitize_resource_id` regex validation (`^[A-Za-z0-9_-]{1,64}$`) on export/comparison/incident IDs.
+- **Simulator & cProfile Safeguards (`backend/app/profiler/simulator.py`, `backend/app/profiler/cprofile_runner.py`, `backend/app/api/routes/profilers.py`, `backend/app/api/dependencies.py`, `backend/app/core/config.py`, `backend/.env.example`):** Added `require_mutation_role` (`viewer` -> `403` across mutations), `admin`-only simulator gate (`allow_workload_simulator=false` default, blocked in `production` unless explicitly allowed, `<= 1500ms` blocking budget, single-flight `asyncio.Lock` -> `429`, `asyncio.wait_for` + `finally` task cleanup, explicit `simulated=True`), and `operator`/`admin` + concurrent-capture `429` lock + `overhead_warning` on `CProfileRunResponse`.
+
+### Verified Results (Post-Final Code Edit)
+- **Focused Day 3 Security Suite (`backend/tests/test_process_security_day3.py`):** **6 passed in 4.64s**.
+- **Full Backend (`pytest backend/tests -v`):** **62 passed, 1 warning in 26.09s** (`56` existing + `6` new Day 3 security tests; updated `test_cross_user_isolation_and_idor_matrix` target probe to authorized `os.getpid()` + closed localhost port under the tightened Day 3 PID policy).
+- **Frontend (`npm test -- --run`):** **15 passed across 4 test files in 8.59s**.
+- **Frontend Production Build (`npm run build`):** Built cleanly in `8.70s`.
+- **Report:** [`docs/PHASE10_DAY3_REPORT.md`](./PHASE10_DAY3_REPORT.md).
+
+### Remaining Limitations & Day 4 Objectives
+- Full mandatory authentication across all REST endpoints, WebSocket single-use tickets, rate limiting, and watchdog SSRF protection remain scheduled for Day 4 (`get_optional_user` remains additive in optional-auth local tests until Day 4 enforcement).
+- **Next (Day 4):** Global REST authentication/authorization enforcement, single-use WebSocket ticket auth, rate limiting, watchdog SSRF IP-range filtering, and structured security audit logging.
+

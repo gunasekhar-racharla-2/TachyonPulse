@@ -6,13 +6,14 @@ import asyncio
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.dependencies import get_container
+from app.api.dependencies import get_container, get_optional_user, require_mutation_role
 from app.core.container import AppContainer
 from app.models.schemas import (
     ProcessMetadata,
     ProcessSummary,
     StackSampleBatch,
     StackSampleRequest,
+    UserResponse,
 )
 
 router = APIRouter(prefix="/processes", tags=["processes"])
@@ -22,23 +23,38 @@ router = APIRouter(prefix="/processes", tags=["processes"])
 async def list_processes(
     limit: int = Query(default=100, ge=1, le=500),
     include_inaccessible: bool = Query(default=True),
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> list[ProcessSummary]:
     return await asyncio.to_thread(
         container.external_pid_profiler.list_python_processes,
         limit=limit,
         include_inaccessible=include_inaccessible,
+        caller=caller,
+        allow_external=container.settings.allow_external_pid_monitoring,
+        allowed_pids=container.settings.allowed_pids,
+        redact_sensitive=container.settings.redact_sensitive_process_data,
     )
 
 
 @router.get("/{pid}", response_model=ProcessMetadata, summary="Get detailed metadata for a PID")
 async def get_process_metadata(
     pid: int,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> ProcessMetadata:
-    return await asyncio.to_thread(
-        container.external_pid_profiler.get_process_metadata,
+    await asyncio.to_thread(
+        container.external_pid_profiler.ensure_pid_authorized,
         pid,
+        caller=caller,
+        allow_external=container.settings.allow_external_pid_monitoring,
+        allowed_pids=container.settings.allowed_pids,
+    )
+    meta = await asyncio.to_thread(container.external_pid_profiler.get_process_metadata, pid)
+    return container.external_pid_profiler.redact_metadata(
+        meta,
+        caller=caller,
+        redact_sensitive=container.settings.redact_sensitive_process_data,
     )
 
 
@@ -50,8 +66,17 @@ async def get_process_metadata(
 async def collect_process_stack_samples(
     pid: int,
     request: StackSampleRequest | None = None,
+    caller: UserResponse | None = Depends(get_optional_user),
     container: AppContainer = Depends(get_container),
 ) -> StackSampleBatch:
+    require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="stack sampling")
+    await asyncio.to_thread(
+        container.external_pid_profiler.ensure_pid_authorized,
+        pid,
+        caller=caller,
+        allow_external=container.settings.allow_external_pid_monitoring,
+        allowed_pids=container.settings.allowed_pids,
+    )
     params = request or StackSampleRequest()
     return await container.external_pid_profiler.collect_stack_samples(
         pid,

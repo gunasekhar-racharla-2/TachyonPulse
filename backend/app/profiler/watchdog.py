@@ -19,6 +19,7 @@ import psutil
 from app.core.capabilities import detect_capabilities
 from app.core.config import Settings
 from app.core.exceptions import (
+    PayloadTooLargeError,
     ProcessAccessDeniedError,
     ProcessNotFoundError,
     ProfilerValidationError,
@@ -744,16 +745,38 @@ class HungProcessMonitor:
             "unavailable_capabilities": unavailable,
         }
 
-        snap = await asyncio.to_thread(
-            self._repo.create_snapshot,
-            session_id=None,
-            label=f"hang-{target.name[:40]}",
-            snapshot_type="diagnostic_hang",
-            pid=target_pid,
-            metadata=capabilities_meta,
-            payload=payload,
-            owner_id=target.owner_id,
-        )
+        try:
+            snap = await asyncio.to_thread(
+                self._repo.create_snapshot,
+                session_id=None,
+                label=f"hang-{target.name[:40]}",
+                snapshot_type="diagnostic_hang",
+                pid=target_pid,
+                metadata=capabilities_meta,
+                payload=payload,
+                owner_id=target.owner_id,
+                max_payload_bytes=self._settings.max_snapshot_payload_bytes,
+            )
+        except PayloadTooLargeError:
+            compact_payload = {
+                "incident_context": payload.get("incident_context"),
+                "process_metadata": payload.get("process_metadata"),
+                "resources": payload.get("resources"),
+                "unavailable_capabilities": {
+                    **unavailable,
+                    "truncated": "Full diagnostic stack dumps omitted to respect snapshot size limit.",
+                },
+            }
+            snap = await asyncio.to_thread(
+                self._repo.create_snapshot,
+                session_id=None,
+                label=f"hang-{target.name[:40]}",
+                snapshot_type="diagnostic_hang",
+                pid=target_pid,
+                metadata={**capabilities_meta, "truncated": True},
+                payload=compact_payload,
+                owner_id=target.owner_id,
+            )
         await asyncio.to_thread(
             self._repo.prune_diagnostic_snapshots,
             max_keep=self._settings.watchdog_max_diagnostic_snapshots,

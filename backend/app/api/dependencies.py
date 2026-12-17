@@ -128,6 +128,31 @@ def resolve_owner_scope(
     return user.id, user.id
 
 
+def require_mutation_role(
+    user: UserResponse | None,
+    *,
+    allowed_roles: tuple[UserRole, ...] = ("operator", "admin"),
+    operation: str = "operation",
+) -> None:
+    """Enforce mutation privileges whenever caller authentication is present."""
+    if user is None:
+        return
+    if user.role not in allowed_roles:
+        security_logger.warning(
+            "Denied profiling/mutation action due to insufficient role.",
+            extra={
+                "event": "authorization_denied",
+                "user_id": user.id,
+                "role": user.role,
+                "operation": operation,
+            },
+        )
+        raise AuthorizationError(
+            f"Role '{user.role}' is not authorized to execute {operation}.",
+            details={"required_roles": list(allowed_roles), "user_role": user.role},
+        )
+
+
 def require_roles(*allowed_roles: UserRole) -> Callable[..., UserResponse]:
     """Build a FastAPI dependency enforcing role membership on the authenticated user."""
 
