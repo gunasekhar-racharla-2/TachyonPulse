@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ from pathlib import Path
 
 import psutil
 
+from app.core.audit import emit_security_audit
 from app.core.capabilities import detect_capabilities
 from app.core.exceptions import (
     AuthorizationError,
@@ -130,6 +132,33 @@ class ExternalPidProfiler:
         ] = OrderedDict()
         self._proc_cpu_cache: OrderedDict[int, tuple[psutil.Process, float]] = OrderedDict()
 
+    @staticmethod
+    def _deny_pid_access(
+        caller: UserResponse,
+        pid: int,
+        reason: str,
+        *,
+        from_exc: Exception | None = None,
+    ) -> None:
+        emit_security_audit(
+            "suspicious_process_access",
+            f"Blocked unauthorized PID inspection ({reason}).",
+            level=logging.WARNING,
+            actor_id=caller.id,
+            resource_type="process",
+            resource_id=str(pid),
+            outcome="denied",
+            role=caller.role,
+            reason=reason,
+        )
+        err = AuthorizationError(
+            "Access to inspect this target PID is denied by security policy.",
+            details={"pid": pid, "role": caller.role},
+        )
+        if from_exc is not None:
+            raise err from from_exc
+        raise err
+
     def ensure_pid_authorized(
         self,
         pid: int,
@@ -152,10 +181,7 @@ class ExternalPidProfiler:
             return
 
         if caller.role == "viewer" or not allow_external:
-            raise AuthorizationError(
-                "Access to inspect this target PID is denied by security policy.",
-                details={"pid": pid, "role": caller.role},
-            )
+            self._deny_pid_access(caller, pid, "role_or_external_policy_disabled")
 
         # Operator with external monitoring enabled: still block non-owned/system PIDs uniformly
         # without revealing existence differences across missing vs protected PIDs.
@@ -167,20 +193,11 @@ class ExternalPidProfiler:
                 and proc_user
                 and proc_user.lower() != self._current_username.lower()
             ):
-                raise AuthorizationError(
-                    "Access to inspect this target PID is denied by security policy.",
-                    details={"pid": pid, "role": caller.role},
-                )
+                self._deny_pid_access(caller, pid, "cross_os_user_process")
         except psutil.AccessDenied as exc:
-            raise AuthorizationError(
-                "Access to inspect this target PID is denied by security policy.",
-                details={"pid": pid, "role": caller.role},
-            ) from exc
+            self._deny_pid_access(caller, pid, "os_access_denied", from_exc=exc)
         except psutil.NoSuchProcess as exc:
-            raise AuthorizationError(
-                "Access to inspect this target PID is denied by security policy.",
-                details={"pid": pid, "role": caller.role},
-            ) from exc
+            self._deny_pid_access(caller, pid, "nonexistent_external_pid", from_exc=exc)
 
     def _is_summary_visible(
         self,

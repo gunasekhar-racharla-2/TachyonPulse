@@ -13,11 +13,14 @@ from app.auth.security import (
     dummy_password_check,
     generate_api_key,
     generate_ephemeral_secret,
+    generate_ws_ticket,
     hash_password,
+    hash_ws_ticket,
     parse_api_key_id,
     verify_api_key_hash,
     verify_password,
 )
+from app.core.audit import emit_security_audit
 from app.core.config import Settings
 from app.core.exceptions import AuthenticationError, AuthorizationError, ConflictError
 from app.models.schemas import (
@@ -32,6 +35,7 @@ from app.models.schemas import (
     UserResponse,
     UserRole,
     UserStatusUpdateRequest,
+    WsTicketResponse,
 )
 from app.storage.repository import ProfilerRepository
 
@@ -369,3 +373,82 @@ class AuthService:
             },
         )
         return result
+
+    # -----------------------------------------------------------------------
+    # Short-Lived Single-Use WebSocket Tickets (Phase 10 Day 4)
+    # -----------------------------------------------------------------------
+
+    def issue_ws_ticket(
+        self,
+        *,
+        user: UserResponse,
+        bound_session_jti: str | None = None,
+    ) -> WsTicketResponse:
+        """Mint a short-lived single-use ticket bound to the authenticated user & session."""
+        raw_ticket, ticket_hash = generate_ws_ticket()
+        ttl = self._settings.ws_ticket_ttl_seconds
+        expires_at = datetime.now(timezone.utc) + timedelta(seconds=ttl)
+        self._repo.create_ws_ticket(
+            ticket_hash=ticket_hash,
+            user_id=user.id,
+            role=user.role,
+            bound_session_jti=bound_session_jti,
+            expires_at=expires_at,
+        )
+        emit_security_audit(
+            "ws_ticket_issued",
+            "Issued short-lived WebSocket authentication ticket.",
+            actor_id=user.id,
+            resource_type="ws_ticket",
+            outcome="success",
+            role=user.role,
+            ttl_seconds=ttl,
+            ticket_fingerprint=ticket_hash[:12],
+        )
+        return WsTicketResponse(ticket=raw_ticket, expires_in=ttl, expires_at=expires_at)
+
+    def consume_ws_ticket(self, raw_ticket: str) -> UserResponse:
+        """Validate and consume a single-use WebSocket ticket atomically."""
+        trimmed = raw_ticket.strip()
+        if not trimmed.startswith("ws1_") or len(trimmed) < 20:
+            emit_security_audit(
+                "ws_auth_failure",
+                "Rejected malformed WebSocket authentication ticket.",
+                level=logging.WARNING,
+                resource_type="ws_ticket",
+                outcome="denied",
+                reason="malformed_ticket",
+            )
+            raise AuthenticationError("Invalid or expired WebSocket ticket.")
+
+        ticket_hash = hash_ws_ticket(trimmed)
+        consumed = self._repo.consume_ws_ticket(ticket_hash)
+        if consumed is None:
+            emit_security_audit(
+                "ws_auth_failure",
+                "Rejected expired, reused, revoked, or unknown WebSocket ticket.",
+                level=logging.WARNING,
+                resource_type="ws_ticket",
+                outcome="denied",
+                reason="invalid_expired_or_reused_ticket",
+                ticket_fingerprint=ticket_hash[:12],
+            )
+            raise AuthenticationError("Invalid, expired, or already used WebSocket ticket.")
+
+        user, ticket_role, _bound_jti = consumed
+        if not user.is_active:
+            emit_security_audit(
+                "ws_auth_failure",
+                "Rejected WebSocket ticket belonging to inactive user.",
+                level=logging.WARNING,
+                actor_id=user.id,
+                resource_type="ws_ticket",
+                outcome="denied",
+                reason="user_inactive",
+            )
+            raise AuthenticationError("User account is disabled.")
+
+        effective_role = (
+            ticket_role if ROLE_RANK[ticket_role] <= ROLE_RANK[user.role] else user.role
+        )
+        return user.model_copy(update={"role": effective_role})

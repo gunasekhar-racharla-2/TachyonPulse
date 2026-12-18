@@ -88,6 +88,21 @@ async def test_two_real_sessions_with_cprofile_end_to_end(
         assert any("Likely cause:" in f["description"] for f in fn_findings)
 
 
+async def _auth_client(client: httpx.AsyncClient) -> str:
+    await client.post(
+        "/api/v1/auth/bootstrap",
+        json={"username": "diff_admin", "password": "AdminPassword!2026"},
+    )
+    login = await client.post(
+        "/api/v1/auth/login",
+        json={"username": "diff_admin", "password": "AdminPassword!2026"},
+    )
+    assert login.status_code == 200
+    body = login.json()
+    client.headers["Authorization"] = f"Bearer {body['access_token']}"
+    return str(body["user"]["id"])
+
+
 async def test_regression_detection_thresholds_and_zero_baseline_safety(
     test_settings: Settings,
 ) -> None:
@@ -95,63 +110,69 @@ async def test_regression_detection_thresholds_and_zero_baseline_safety(
     async with app.router.lifespan_context(app):
         container = app.state.container
         repo = container.repository
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            owner_id = await _auth_client(client)
 
-        base_sess = repo.create_session(
-            name="base-<script>alert(1)</script>",
-            target_pid=111,
-            sample_interval_ms=500,
-        )
-        comp_sess = repo.create_session(
-            name="comp-regression",
-            target_pid=111,
-            sample_interval_ms=500,
-        )
+            base_sess = repo.create_session(
+                name="base-<script>alert(1)</script>",
+                target_pid=111,
+                sample_interval_ms=500,
+                owner_id=owner_id,
+            )
+            comp_sess = repo.create_session(
+                name="comp-regression",
+                target_pid=111,
+                sample_interval_ms=500,
+                owner_id=owner_id,
+            )
 
-        now = datetime.now(timezone.utc)
-        # Record real-shaped resource and async metrics showing CPU, memory, and lag regressions.
-        repo.record_metric(
-            session_id=base_sess.id,
-            metric_type="resource",
-            recorded_at=now,
-            cpu_percent=10.0,
-            memory_rss_bytes=50 * 1024 * 1024,
-            active_threads=4,
-            payload={},
-        )
-        repo.record_metric(
-            session_id=comp_sess.id,
-            metric_type="resource",
-            recorded_at=now,
-            cpu_percent=25.0,
-            memory_rss_bytes=90 * 1024 * 1024,
-            active_threads=6,
-            payload={},
-        )
-        repo.record_metric(
-            session_id=base_sess.id,
-            metric_type="async",
-            recorded_at=now,
-            event_loop_lag_ms=5.0,
-            active_async_tasks=2,
-            payload={},
-        )
-        repo.record_metric(
-            session_id=comp_sess.id,
-            metric_type="async",
-            recorded_at=now,
-            event_loop_lag_ms=65.0,
-            active_async_tasks=5,
-            payload={},
-        )
+            now = datetime.now(timezone.utc)
+            # Record real-shaped resource and async metrics showing CPU, memory, and lag regressions.
+            repo.record_metric(
+                session_id=base_sess.id,
+                metric_type="resource",
+                recorded_at=now,
+                cpu_percent=10.0,
+                memory_rss_bytes=50 * 1024 * 1024,
+                active_threads=4,
+                payload={},
+            )
+            repo.record_metric(
+                session_id=comp_sess.id,
+                metric_type="resource",
+                recorded_at=now,
+                cpu_percent=25.0,
+                memory_rss_bytes=90 * 1024 * 1024,
+                active_threads=6,
+                payload={},
+            )
+            repo.record_metric(
+                session_id=base_sess.id,
+                metric_type="async",
+                recorded_at=now,
+                event_loop_lag_ms=5.0,
+                active_async_tasks=2,
+                payload={},
+            )
+            repo.record_metric(
+                session_id=comp_sess.id,
+                metric_type="async",
+                recorded_at=now,
+                event_loop_lag_ms=65.0,
+                active_async_tasks=5,
+                payload={},
+            )
 
-        # Store cprofile snapshots with regressed, improved, zero-baseline, added, and removed functions.
-        repo.create_snapshot(
-            session_id=base_sess.id,
-            label="cp-base",
-            snapshot_type="cprofile",
-            pid=111,
-            metadata={},
-            payload={
+            # Store cprofile snapshots with regressed, improved, zero-baseline, added, and removed functions.
+            repo.create_snapshot(
+                session_id=base_sess.id,
+                label="cp-base",
+                snapshot_type="cprofile",
+                pid=111,
+                metadata={},
+                owner_id=owner_id,
+                payload={
                 "total_calls": 150,
                 "top_functions": [
                     {
@@ -193,13 +214,14 @@ async def test_regression_detection_thresholds_and_zero_baseline_safety(
                 ],
             },
         )
-        repo.create_snapshot(
-            session_id=comp_sess.id,
-            label="cp-comp",
-            snapshot_type="cprofile",
-            pid=111,
-            metadata={},
-            payload={
+            repo.create_snapshot(
+                session_id=comp_sess.id,
+                label="cp-comp",
+                snapshot_type="cprofile",
+                pid=111,
+                metadata={},
+                owner_id=owner_id,
+                payload={
                 "total_calls": 260,
                 "top_functions": [
                     {
@@ -241,11 +263,9 @@ async def test_regression_detection_thresholds_and_zero_baseline_safety(
                 ],
             },
         )
-        repo.stop_session(base_sess.id)
-        repo.stop_session(comp_sess.id)
+            repo.stop_session(base_sess.id)
+            repo.stop_session(comp_sess.id)
 
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
             resp = await client.post(
                 "/api/v1/comparisons",
                 json={
@@ -363,13 +383,18 @@ async def test_thread_dump_differential_fallback_and_empty_incompatible(
     app = create_app(test_settings)
     async with app.router.lifespan_context(app):
         repo = app.state.container.repository
-        empty1 = repo.create_session(name="empty-1", target_pid=1, sample_interval_ms=500)
-        empty2 = repo.create_session(name="empty-2", target_pid=1, sample_interval_ms=500)
-        repo.stop_session(empty1.id)
-        repo.stop_session(empty2.id)
-
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            owner_id = await _auth_client(client)
+            empty1 = repo.create_session(
+                name="empty-1", target_pid=1, sample_interval_ms=500, owner_id=owner_id
+            )
+            empty2 = repo.create_session(
+                name="empty-2", target_pid=1, sample_interval_ms=500, owner_id=owner_id
+            )
+            repo.stop_session(empty1.id)
+            repo.stop_session(empty2.id)
+
             incomp = await client.post(
                 "/api/v1/comparisons",
                 json={"baseline_session_id": empty1.id, "comparison_session_id": empty2.id},

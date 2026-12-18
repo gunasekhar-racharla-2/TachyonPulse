@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.api.dependencies import (
+    enforce_rate_limit,
     get_container,
-    get_optional_user,
+    get_current_user,
     require_mutation_role,
     resolve_owner_scope,
 )
@@ -34,7 +35,7 @@ router = APIRouter(prefix="/incidents", tags=["incidents"])
 )
 async def list_watch_targets(
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[WatchTargetResponse]:
     _, filter_owner = resolve_owner_scope(
@@ -50,11 +51,20 @@ async def list_watch_targets(
     summary="Register a new process/health-check watch target",
 )
 async def create_watch_target(
+    raw_request: Request,
     request: WatchTargetCreateRequest,
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> WatchTargetResponse:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="watch target registration")
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="watchdog_manage",
+        max_requests=container.settings.rate_limit_watchdog_max,
+        window_sec=container.settings.rate_limit_watchdog_window_sec,
+        actor=caller,
+    )
     if request.pid is not None:
         await asyncio.to_thread(
             container.external_pid_profiler.ensure_pid_authorized,
@@ -75,12 +85,21 @@ async def create_watch_target(
     summary="Remove a watch target",
 )
 async def delete_watch_target(
+    raw_request: Request,
     target_id: str,
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> None:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="watch target deletion")
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="watchdog_manage",
+        max_requests=container.settings.rate_limit_watchdog_max,
+        window_sec=container.settings.rate_limit_watchdog_window_sec,
+        actor=caller,
+    )
     _, filter_owner = resolve_owner_scope(
         caller, include_all=include_all, resource_label="watch_targets"
     )
@@ -93,12 +112,21 @@ async def delete_watch_target(
     summary="Execute an immediate bounded health check on a watch target",
 )
 async def run_target_health_check(
+    raw_request: Request,
     target_id: str,
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> HealthCheckResult:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="watch target check")
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="watchdog_manage",
+        max_requests=container.settings.rate_limit_watchdog_max,
+        window_sec=container.settings.rate_limit_watchdog_window_sec,
+        actor=caller,
+    )
     _, filter_owner = resolve_owner_scope(
         caller, include_all=include_all, resource_label="watch_targets"
     )
@@ -116,7 +144,7 @@ async def list_incidents(
     search: str | None = Query(default=None, max_length=120),
     limit: int = Query(default=50, ge=1, le=200),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[IncidentResponse]:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
@@ -138,7 +166,7 @@ async def list_incidents(
 async def get_incident_detail(
     incident_id: str,
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> IncidentDetailResponse:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
@@ -163,13 +191,22 @@ async def get_incident_detail(
     summary="Update incident lifecycle state (detected, investigating, recovered)",
 )
 async def update_incident_status(
+    raw_request: Request,
     incident_id: str,
     request: IncidentStatusUpdateRequest,
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> IncidentResponse:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="incident update")
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="watchdog_manage",
+        max_requests=container.settings.rate_limit_watchdog_max,
+        window_sec=container.settings.rate_limit_watchdog_window_sec,
+        actor=caller,
+    )
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="incidents")
     return await asyncio.to_thread(
         container.repository.update_incident_status,

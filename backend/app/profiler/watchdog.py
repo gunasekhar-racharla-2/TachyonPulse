@@ -36,6 +36,7 @@ from app.models.schemas import (
 from app.profiler.async_profiler import AsyncProfiler
 from app.profiler.external_pid import ExternalPidProfiler
 from app.profiler.resource_monitor import ResourceMonitor
+from app.profiler.ssrf import resolve_redirect_url, validate_ssrf_url
 from app.profiler.thread_profiler import ThreadProfiler
 from app.storage.database import LEGACY_UNOWNED_OWNER_ID
 from app.storage.repository import ProfilerRepository
@@ -135,9 +136,15 @@ class HungProcessMonitor:
                 logger.warning("Skipping invalid persisted watch target '%s': invalid pid %s.", item.id, item.pid)
                 continue
             if item.health_url is not None:
-                parsed = urlparse(item.health_url)
-                if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                    logger.warning("Skipping invalid persisted watch target '%s': invalid url.", item.id)
+                try:
+                    validate_ssrf_url(
+                        item.health_url,
+                        ssrf_enabled=self._settings.watchdog_ssrf_protection,
+                        allowed_hosts=self._settings.watchdog_allowed_hosts,
+                        resolve_dns=False,
+                    )
+                except ProfilerValidationError:
+                    logger.warning("Skipping invalid or SSRF-blocked persisted watch target '%s'.", item.id)
                     continue
 
             active_incident_id = item.active_incident_id
@@ -210,12 +217,13 @@ class HungProcessMonitor:
                 details={},
             )
         if request.health_url is not None:
-            parsed = urlparse(request.health_url)
-            if parsed.scheme not in ("http", "https") or not parsed.netloc:
-                raise ProfilerValidationError(
-                    "health_url must be a valid http:// or https:// URL.",
-                    details={"health_url": request.health_url},
-                )
+            validate_ssrf_url(
+                request.health_url,
+                ssrf_enabled=self._settings.watchdog_ssrf_protection,
+                allowed_hosts=self._settings.watchdog_allowed_hosts,
+                resolve_dns=True,
+                allow_unresolved_on_register=True,
+            )
         if len(self._targets) >= self._settings.watchdog_max_targets:
             raise ProfilerValidationError(
                 f"Maximum watch targets ({self._settings.watchdog_max_targets}) reached.",
@@ -495,8 +503,8 @@ class HungProcessMonitor:
         except psutil.AccessDenied:
             return True, True, ""
 
-    @staticmethod
     async def _probe_http_health(
+        self,
         health_url: str,
         *,
         timeout_ms: int,
@@ -504,15 +512,81 @@ class HungProcessMonitor:
     ) -> tuple[bool, IncidentFailureKind | None, str]:
         timeout_sec = max(0.02, timeout_ms / 1000.0)
         pid_note = f" while process PID {pid} remains alive" if pid is not None else ""
+        max_redirects = max(0, self._settings.watchdog_max_redirects)
+        current_url = health_url
+
         try:
-            async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=False) as client:
-                resp = await client.get(health_url)
-            if 200 <= resp.status_code < 400:
-                return True, None, "HTTP health check succeeded."
+            for hop in range(max_redirects + 1):
+                try:
+                    validated = validate_ssrf_url(
+                        current_url,
+                        ssrf_enabled=self._settings.watchdog_ssrf_protection,
+                        allowed_hosts=self._settings.watchdog_allowed_hosts,
+                        resolve_dns=True,
+                    )
+                except ProfilerValidationError as exc:
+                    return False, "network_failure", f"{exc.message}{pid_note}"
+
+                if not validated.resolved_ips or not validated.pinned_urls:
+                    return (
+                        False,
+                        "network_failure",
+                        f"SSRF pinning failed without fallback for {current_url}{pid_note}.",
+                    )
+
+                target_request_url = validated.pinned_urls[0]
+                req_headers = {"Host": validated.host_header}
+                req_kwargs: dict[str, Any] = {"headers": req_headers}
+                if validated.scheme == "https":
+                    req_kwargs["extensions"] = {"sni_hostname": validated.hostname}
+
+                # Fresh AsyncClient per hop ensures no pooled TLS/SNI socket reuse across redirects.
+                async with httpx.AsyncClient(timeout=timeout_sec, follow_redirects=False) as client:
+                    resp = await client.get(target_request_url, **req_kwargs)
+
+                if resp.status_code in (301, 302, 303, 307, 308):
+                    location = resp.headers.get("location")
+                    if not location:
+                        return (
+                            False,
+                            "unhealthy_status",
+                            f"Health endpoint {health_url} returned HTTP {resp.status_code}{pid_note}.",
+                        )
+                    next_url = resolve_redirect_url(current_url, location)
+                    try:
+                        validate_ssrf_url(
+                            next_url,
+                            ssrf_enabled=self._settings.watchdog_ssrf_protection,
+                            allowed_hosts=self._settings.watchdog_allowed_hosts,
+                            resolve_dns=True,
+                        )
+                    except ProfilerValidationError as exc:
+                        return (
+                            False,
+                            "network_failure",
+                            f"Redirect blocked: {exc.message}{pid_note}",
+                        )
+                    if hop >= max_redirects:
+                        return (
+                            False,
+                            "network_failure",
+                            f"Health check redirect limit ({max_redirects}) exceeded for {health_url}{pid_note}.",
+                        )
+                    current_url = next_url
+                    continue
+
+                if 200 <= resp.status_code < 400:
+                    return True, None, "HTTP health check succeeded."
+                return (
+                    False,
+                    "unhealthy_status",
+                    f"Health endpoint {health_url} returned HTTP {resp.status_code}{pid_note}.",
+                )
+
             return (
                 False,
-                "unhealthy_status",
-                f"Health endpoint {health_url} returned HTTP {resp.status_code}{pid_note}.",
+                "network_failure",
+                f"Health check redirect limit ({max_redirects}) exceeded for {health_url}{pid_note}.",
             )
         except httpx.ConnectTimeout:
             return (

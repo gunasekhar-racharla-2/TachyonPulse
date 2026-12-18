@@ -4,9 +4,15 @@ from __future__ import annotations
 
 import asyncio
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
-from app.api.dependencies import get_container, get_current_auth, get_current_user, require_roles
+from app.api.dependencies import (
+    enforce_rate_limit,
+    get_container,
+    get_current_auth,
+    get_current_user,
+    require_roles,
+)
 from app.auth.security import TokenClaims
 from app.core.container import AppContainer
 from app.models.schemas import (
@@ -23,6 +29,7 @@ from app.models.schemas import (
     UserCreateRequest,
     UserResponse,
     UserStatusUpdateRequest,
+    WsTicketResponse,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -35,9 +42,17 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     summary="Create initial admin user when no users exist",
 )
 async def bootstrap_admin(
+    raw_request: Request,
     request: BootstrapAdminRequest,
     container: AppContainer = Depends(get_container),
 ) -> UserResponse:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="auth_bootstrap",
+        max_requests=container.settings.rate_limit_bootstrap_max,
+        window_sec=container.settings.rate_limit_bootstrap_window_sec,
+    )
     return await asyncio.to_thread(container.auth_service.bootstrap_initial_admin, request)
 
 
@@ -47,9 +62,17 @@ async def bootstrap_admin(
     summary="Authenticate user credentials and issue a signed bearer token",
 )
 async def login(
+    raw_request: Request,
     request: LoginRequest,
     container: AppContainer = Depends(get_container),
 ) -> TokenResponse:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="auth_login",
+        max_requests=container.settings.rate_limit_login_max,
+        window_sec=container.settings.rate_limit_login_window_sec,
+    )
     return await asyncio.to_thread(
         container.auth_service.login,
         username=request.username,
@@ -69,6 +92,33 @@ async def logout(
     _user, claims = auth
     await asyncio.to_thread(container.auth_service.revoke_token, claims)
     return LogoutResponse(revoked=True, jti=claims.jti)
+
+
+@router.post(
+    "/ws-ticket",
+    response_model=WsTicketResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Issue a short-lived single-use ticket for WebSocket telemetry connection",
+)
+async def issue_ws_ticket(
+    raw_request: Request,
+    user: UserResponse = Depends(get_current_user),
+    container: AppContainer = Depends(get_container),
+) -> WsTicketResponse:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="ws_ticket",
+        max_requests=container.settings.rate_limit_ws_connect_max,
+        window_sec=container.settings.rate_limit_ws_connect_window_sec,
+        actor=user,
+    )
+    bound_jti = getattr(raw_request.state, "auth_token_jti", None)
+    return await asyncio.to_thread(
+        container.auth_service.issue_ws_ticket,
+        user=user,
+        bound_session_jti=bound_jti,
+    )
 
 
 @router.get(
@@ -128,10 +178,19 @@ async def update_user(
     summary="Create a scoped API key (secret returned once only)",
 )
 async def create_api_key(
+    raw_request: Request,
     request: ApiKeyCreateRequest,
     user: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> ApiKeyCreatedResponse:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="api_key_manage",
+        max_requests=container.settings.rate_limit_api_key_max,
+        window_sec=container.settings.rate_limit_api_key_window_sec,
+        actor=user,
+    )
     return await asyncio.to_thread(
         container.auth_service.create_api_key,
         user=user,
@@ -145,11 +204,20 @@ async def create_api_key(
     summary="List API key metadata without secret hashes",
 )
 async def list_api_keys(
+    raw_request: Request,
     include_all: bool = Query(default=False),
     limit: int = Query(default=100, ge=1, le=500),
     user: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[ApiKeyResponse]:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="api_key_manage",
+        max_requests=container.settings.rate_limit_api_key_max,
+        window_sec=container.settings.rate_limit_api_key_window_sec,
+        actor=user,
+    )
     return await asyncio.to_thread(
         container.auth_service.list_api_keys,
         caller=user,
@@ -164,11 +232,20 @@ async def list_api_keys(
     summary="Revoke an API key immediately",
 )
 async def revoke_api_key(
+    raw_request: Request,
     key_id: str,
     admin_override: bool = Query(default=False),
     user: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> ApiKeyResponse:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="api_key_manage",
+        max_requests=container.settings.rate_limit_api_key_max,
+        window_sec=container.settings.rate_limit_api_key_window_sec,
+        actor=user,
+    )
     return await asyncio.to_thread(
         container.auth_service.revoke_api_key,
         key_id=key_id,

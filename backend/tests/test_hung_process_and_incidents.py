@@ -230,6 +230,17 @@ async def test_event_loop_hang_detection_and_snapshot_bounds(
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            await client.post(
+                "/api/v1/auth/bootstrap",
+                json={"username": "hang_admin", "password": "AdminPassword!2026"},
+            )
+            tok = (
+                await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "hang_admin", "password": "AdminPassword!2026"},
+                )
+            ).json()["access_token"]
+            client.headers["Authorization"] = f"Bearer {tok}"
             # Lower async probe interval and induce real loop lag.
             await client.post(
                 "/api/v1/profiler/async/config",
@@ -291,6 +302,15 @@ async def test_event_loop_hang_detection_and_snapshot_bounds(
 def test_websocket_streams_active_incidents(test_settings: Settings) -> None:
     app = create_app(test_settings)
     with TestClient(app) as client:
+        client.post(
+            "/api/v1/auth/bootstrap",
+            json={"username": "ws_inc_admin", "password": "AdminPassword!2026"},
+        )
+        login_data = client.post(
+            "/api/v1/auth/login",
+            json={"username": "ws_inc_admin", "password": "AdminPassword!2026"},
+        ).json()
+        hdrs = {"Authorization": f"Bearer {login_data['access_token']}"}
         repo = app.state.container.repository
         inc = repo.create_incident(
             target_id="t1",
@@ -301,8 +321,10 @@ def test_websocket_streams_active_incidents(test_settings: Settings) -> None:
             severity="critical",
             failure_kind="unresponsive_timeout",
             detection_reason="Simulated timeout for WS test",
+            owner_id=login_data["user"]["id"],
         )
-        with client.websocket_connect("/api/v1/ws/metrics") as ws:
+        ticket = client.post("/api/v1/auth/ws-ticket", headers=hdrs).json()["ticket"]
+        with client.websocket_connect(f"/api/v1/ws/metrics?ticket={ticket}") as ws:
             msg = ws.receive_json()
             assert msg["type"] == "telemetry"
             assert any(item["id"] == inc.id for item in msg["active_incidents"])
@@ -314,6 +336,15 @@ def test_watch_targets_persist_and_restore_across_restart(test_settings: Setting
         # Session 1: register target, trigger incident, then tear down backend completely.
         app1 = create_app(test_settings)
         with TestClient(app1) as client1:
+            client1.post(
+                "/api/v1/auth/bootstrap",
+                json={"username": "persist_admin", "password": "AdminPassword!2026"},
+            )
+            tok1 = client1.post(
+                "/api/v1/auth/login",
+                json={"username": "persist_admin", "password": "AdminPassword!2026"},
+            ).json()["access_token"]
+            client1.headers.update({"Authorization": f"Bearer {tok1}"})
             created = client1.post(
                 "/api/v1/incidents/targets",
                 json={
@@ -357,6 +388,11 @@ def test_watch_targets_persist_and_restore_across_restart(test_settings: Setting
         # Session 2: fresh app instance opening the same SQLite DB must restore valid target & links.
         app2 = create_app(test_settings)
         with TestClient(app2) as client2:
+            tok2 = client2.post(
+                "/api/v1/auth/login",
+                json={"username": "persist_admin", "password": "AdminPassword!2026"},
+            ).json()["access_token"]
+            client2.headers.update({"Authorization": f"Bearer {tok2}"})
             targets = client2.get("/api/v1/incidents/targets").json()
             assert [t["id"] for t in targets] == [target_id]
             restored = targets[0]
@@ -380,5 +416,10 @@ def test_watch_targets_persist_and_restore_across_restart(test_settings: Setting
 
         app3 = create_app(test_settings)
         with TestClient(app3) as client3:
+            tok3 = client3.post(
+                "/api/v1/auth/login",
+                json={"username": "persist_admin", "password": "AdminPassword!2026"},
+            ).json()["access_token"]
+            client3.headers.update({"Authorization": f"Bearer {tok3}"})
             remaining_ids = [t["id"] for t in client3.get("/api/v1/incidents/targets").json()]
             assert target_id not in remaining_ids

@@ -218,6 +218,17 @@ def verify_api_key_hash(full_token: str, expected_hash_hex: str) -> bool:
     return hmac.compare_digest(candidate_hash, expected_hash_hex)
 
 
+def generate_ws_ticket() -> tuple[str, str]:
+    """Generate a single-use WebSocket ticket returning `(raw_ticket, sha256_hex)`."""
+    raw_ticket = f"ws1_{secrets.token_urlsafe(32)}"
+    return raw_ticket, hash_ws_ticket(raw_ticket)
+
+
+def hash_ws_ticket(raw_ticket: str) -> str:
+    """Hash a WebSocket ticket using SHA-256 hex for storage and atomic lookup."""
+    return hashlib.sha256(raw_ticket.strip().encode("utf-8")).hexdigest()
+
+
 def dummy_password_check(password: str) -> None:
     """Run constant-cost scrypt work when an unknown username is supplied."""
     try:

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from app.auth.service import AuthService
 from app.core.config import Settings
+from app.core.rate_limit import RateLimiter
 from app.core.session_manager import SessionManager
 from app.core.ws_manager import LiveStreamManager
 from app.profiler.async_profiler import AsyncProfiler
@@ -40,6 +41,7 @@ class AppContainer:
     ws_manager: LiveStreamManager
     watchdog: HungProcessMonitor
     auth_service: AuthService
+    rate_limiter: RateLimiter
 
 
 def build_container(settings: Settings) -> AppContainer:
@@ -77,6 +79,8 @@ def build_container(settings: Settings) -> AppContainer:
         thread_profiler=thread_profiler,
         external_pid_profiler=external_pid_profiler,
     )
+    rate_limiter = RateLimiter(database)
+    auth_service = AuthService(settings=settings, repository=repository)
     ws_manager = LiveStreamManager(
         settings=settings,
         started_monotonic=started_monotonic,
@@ -86,8 +90,9 @@ def build_container(settings: Settings) -> AppContainer:
         external_pid_profiler=external_pid_profiler,
         async_profiler=async_profiler,
         thread_profiler=thread_profiler,
+        auth_service=auth_service,
+        rate_limiter=rate_limiter,
     )
-    auth_service = AuthService(settings=settings, repository=repository)
     return AppContainer(
         settings=settings,
         started_monotonic=started_monotonic,
@@ -104,4 +109,5 @@ def build_container(settings: Settings) -> AppContainer:
         ws_manager=ws_manager,
         watchdog=watchdog,
         auth_service=auth_service,
+        rate_limiter=rate_limiter,
     )

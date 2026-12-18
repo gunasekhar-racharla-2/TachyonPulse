@@ -91,6 +91,11 @@ class QuotaExceededError(TachyonError):
     error_code = "quota_exceeded"
 
 
+class RateLimitExceededError(TachyonError):
+    status_code = status.HTTP_429_TOO_MANY_REQUESTS
+    error_code = "rate_limit_exceeded"
+
+
 class PayloadTooLargeError(TachyonError):
     status_code = status.HTTP_413_CONTENT_TOO_LARGE
     error_code = "payload_too_large"
@@ -108,7 +113,13 @@ def register_exception_handlers(app: FastAPI) -> None:
             exc.message,
             extra={"error_code": exc.error_code, "details": exc.details},
         )
-        headers = {"WWW-Authenticate": "Bearer"} if exc.status_code == status.HTTP_401_UNAUTHORIZED else None
+        headers: dict[str, str] | None = None
+        if exc.status_code == status.HTTP_401_UNAUTHORIZED:
+            headers = {"WWW-Authenticate": "Bearer"}
+        elif exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            retry_after = exc.details.get("retry_after_seconds")
+            if isinstance(retry_after, (int, float)) and retry_after > 0:
+                headers = {"Retry-After": str(int(retry_after))}
         return JSONResponse(
             status_code=exc.status_code,
             headers=headers,

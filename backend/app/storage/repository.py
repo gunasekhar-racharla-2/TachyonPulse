@@ -1505,3 +1505,95 @@ class ProfilerRepository:
             last_used_at=cls._parse_dt(row["last_used_at"]),
             created_at=cls._parse_dt(row["created_at"]) or datetime.now(timezone.utc),
         )
+
+    # -----------------------------------------------------------------------
+    # Single-Use WebSocket Authentication Tickets (Phase 10 Day 4)
+    # -----------------------------------------------------------------------
+
+    def create_ws_ticket(
+        self,
+        *,
+        ticket_hash: str,
+        user_id: str,
+        role: UserRole,
+        bound_session_jti: str | None,
+        expires_at: datetime,
+    ) -> None:
+        """Persist a SHA-256 hashed short-lived single-use WebSocket ticket."""
+        now_iso = datetime.now(timezone.utc).isoformat()
+        exp_iso = expires_at.isoformat()
+
+        def _op(conn: sqlite3.Connection) -> None:
+            conn.execute("DELETE FROM ws_tickets WHERE expires_at <= ?", (now_iso,))
+            conn.execute(
+                """
+                INSERT INTO ws_tickets (
+                    ticket_hash, user_id, role, bound_session_jti, expires_at, used_at, created_at
+                )
+                VALUES (?, ?, ?, ?, ?, NULL, ?)
+                """,
+                (ticket_hash, user_id, role, bound_session_jti, exp_iso, now_iso),
+            )
+
+        self._db.run_in_tx(_op)
+
+    def consume_ws_ticket(
+        self,
+        ticket_hash: str,
+    ) -> tuple[UserResponse, UserRole, str | None] | None:
+        """Atomically validate and burn a WebSocket ticket, returning `(user, ticket_role, bound_jti)`."""
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+
+        def _op(conn: sqlite3.Connection) -> tuple[UserResponse, UserRole, str | None] | None:
+            row = conn.execute(
+                """
+                SELECT t.user_id, t.role AS ticket_role, t.bound_session_jti, t.expires_at, t.used_at,
+                       u.id AS u_id, u.username AS u_username, u.role AS u_role,
+                       u.is_active AS u_is_active, u.created_at AS u_created_at,
+                       u.updated_at AS u_updated_at
+                FROM ws_tickets t
+                JOIN users u ON u.id = t.user_id
+                WHERE t.ticket_hash = ?
+                """,
+                (ticket_hash,),
+            ).fetchone()
+            if row is None or row["used_at"] is not None:
+                return None
+
+            exp_dt = self._parse_dt(row["expires_at"])
+            if exp_dt is None or now >= exp_dt:
+                return None
+
+            bound_jti = str(row["bound_session_jti"]) if row["bound_session_jti"] else None
+            if bound_jti is not None:
+                revoked_row = conn.execute(
+                    "SELECT 1 FROM revoked_tokens WHERE jti = ? LIMIT 1",
+                    (bound_jti,),
+                ).fetchone()
+                if revoked_row is not None:
+                    return None
+
+            # Atomic single-use CAS guard: only one concurrent caller can consume the ticket.
+            cur = conn.execute(
+                """
+                UPDATE ws_tickets
+                SET used_at = ?
+                WHERE ticket_hash = ? AND used_at IS NULL
+                """,
+                (now_iso, ticket_hash),
+            )
+            if int(cur.rowcount) != 1:
+                return None
+
+            user = UserResponse(
+                id=str(row["u_id"]),
+                username=str(row["u_username"]),
+                role=row["u_role"],
+                is_active=bool(row["u_is_active"]),
+                created_at=self._parse_dt(row["u_created_at"]) or now,
+                updated_at=self._parse_dt(row["u_updated_at"]) or now,
+            )
+            return user, row["ticket_role"], bound_jti
+
+        return self._db.run_in_tx(_op)

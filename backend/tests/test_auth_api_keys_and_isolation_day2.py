@@ -390,6 +390,7 @@ def test_cross_user_isolation_and_idor_matrix(
         auth_mode="required",
         auth_secret_key="day2-idor-isolation-test-secret-012345",
         watchdog_enabled=False,
+        watchdog_allowed_hosts=["127.0.0.1"],
     )
     app = create_app(settings)
     with TestClient(app) as client:

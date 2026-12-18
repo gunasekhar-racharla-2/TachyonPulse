@@ -353,3 +353,26 @@ Implemented **Phase 10 Day 3** to protect host process metadata, eliminate PID e
 - Full mandatory authentication across all REST endpoints, WebSocket single-use tickets, rate limiting, and watchdog SSRF protection remain scheduled for Day 4 (`get_optional_user` remains additive in optional-auth local tests until Day 4 enforcement).
 - **Next (Day 4):** Global REST authentication/authorization enforcement, single-use WebSocket ticket auth, rate limiting, watchdog SSRF IP-range filtering, and structured security audit logging.
 
+---
+
+## 2026-12-17 — Phase 10 Day 4: Mandatory Authentication, Single-Use WebSocket Tickets & Network Protection
+Implemented **Phase 10 Day 4** eliminating unauthenticated operational endpoints, securing WebSockets with single-use tickets and tenant isolation, blocking watchdog SSRF vectors, enforcing atomic SQLite rate limits, capping chunked HTTP request bodies, and enforcing fail-closed production configuration validation.
+
+### Day 4 Implemented Modules & Hardening
+- **Mandatory REST Auth (`backend/app/api/dependencies.py`, `routes/{auth,health,processes,profilers,sessions,comparisons,incidents}.py`):** Removed `get_optional_user` completely and enforced `get_current_user` / `get_current_auth` / `require_roles` across all 42 operational endpoints (`/capabilities`, `/profiler/async`, and `/profiler/threads` included). Only `/health` and `/api/v1/health` remain public health endpoints, alongside rate-limited `/auth/bootstrap` and `/auth/login`.
+- **Single-Use WebSocket Tickets & Tenant Scoping (`auth/{security,service}.py`, `storage/{database,repository}.py`, `routes/ws.py`, `core/ws_manager.py`):** Added `POST /api/v1/auth/ws-ticket` issuing 30s single-use SHA-256 hashed tickets bound to user/role/session `jti`, pre-accept Origin & ticket checks, rejection of URL `?token=`/`?api_key=` parameters, per-user WS connection quotas, control-message rate limiting & `set_pid` authorization, metadata redaction, and per-tenant incident isolation.
+- **Watchdog SSRF Protection (`backend/app/profiler/ssrf.py`, `backend/app/profiler/watchdog.py`):** Blocked loopback, private IPv4/IPv6, link-local, CG-NAT (`100.64.0.0/10`), cloud metadata (`169.254.169.254`, `fd00:ec2::254`, `metadata.google.internal`), internal domains (`.local`, `.internal`), URL credentials, and non-HTTP(S) schemes; enforced live per-hop DNS validation, pinned-IP HTTP/HTTPS requests (`Host` + TLS `sni_hostname` + strict X.509 cert hostname verification with isolated clients per hop), fail-closed behavior when pinning yields no IP, and redirect-destination SSRF blocking.
+- **Atomic SQLite Rate Limiting & Chunked Request Limits (`backend/app/core/rate_limit.py`, `main.py`, `exceptions.py`):** Added `rate_limit_buckets` enforcing HTTP `429` + `Retry-After` across auth/profiling/export/watchdog/WS endpoints without exposing plaintext secrets/IPs or throttling health checks; replaced header-only body checks with pure-ASGI `RequestBodyLimitMiddleware` enforcing HTTP `413` on both `Content-Length` and chunked/streaming requests (blocking downstream FastAPI 400 body-parse masking).
+- **Security Audit Logging & Production Config (`backend/app/core/audit.py`, `logging.py`, `config.py`, `.env.example`):** Added `X-Request-ID` request correlation, automatic sensitive-field scrubbing on `app.security` events, and fail-closed production startup rejection for `local_dev_bypass`, missing/weak secrets, `debug=true`, `allow_workload_simulator=true`, disabled rate-limit/SSRF flags, or wildcard CORS origins.
+
+### Verified Results (Post-Final Code Edit)
+- **Focused Day 4 Security Suites (`test_*_day4.py` — 6 modules, 32 tests):** **32 passed** covering REST route inventory & 401 probes, fail-closed prod validation, single-use WS ticket & tenant isolation, 19+ SSRF vectors + DNS rebinding + live HTTPS pinned-IP TLS SNI/SAN verification & multi-hop redirects + fail-closed pinning, concurrent SQLite rate limits, ASGI & live Uvicorn chunked TCP 413 checks, and zero-leakage security audit events.
+- **Full Backend (`pytest backend/tests -v`):** **94 passed** (`62` prior tests updated to real auth / allowlisted loopback test fixture + `32` new Day 4 security tests).
+- **Frontend (`npm test -- --run`):** **15 passed across 4 test files in 8.02s**.
+- **Frontend Production Build (`npm run build`):** Built cleanly in `5.81s`.
+- **Reports:** [`docs/PHASE10_DAY4_REPORT.md`](./PHASE10_DAY4_REPORT.md), [`docs/PHASE10_ENDPOINT_SECURITY_MATRIX.md`](./PHASE10_ENDPOINT_SECURITY_MATRIX.md), [`docs/PHASE10_WEBSOCKET_SECURITY.md`](./PHASE10_WEBSOCKET_SECURITY.md).
+
+### Remaining Limitations & Day 5 Objectives
+- Frontend UI authentication screen, API key management UI, and browser `/api/v1/auth/ws-ticket` integration remain scheduled for Day 5 (`npm test` mocks fetch/WebSocket in unit tests cleanly).
+- **Next (Day 5):** React login & initial bootstrap UI, Bearer token session management, API key management UI, role-aware dashboard navigation, and WebSocket ticket handshake integration.
+

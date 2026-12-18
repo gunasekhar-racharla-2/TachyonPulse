@@ -8,10 +8,10 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
 
-from app.api.dependencies import get_container
+from app.api.dependencies import get_container, get_current_user
 from app.core.capabilities import detect_capabilities
 from app.core.container import AppContainer
-from app.models.schemas import CapabilitiesResponse, HealthResponse
+from app.models.schemas import CapabilitiesResponse, HealthResponse, UserResponse
 
 router = APIRouter(tags=["health"])
 
@@ -39,5 +39,7 @@ async def get_health(container: AppContainer = Depends(get_container)) -> Health
     response_model=CapabilitiesResponse,
     summary="Inspect Python, OS, and stack sampling capabilities",
 )
-async def get_capabilities() -> CapabilitiesResponse:
+async def get_capabilities(
+    _caller: UserResponse = Depends(get_current_user),
+) -> CapabilitiesResponse:
     return CapabilitiesResponse(**detect_capabilities().to_dict())

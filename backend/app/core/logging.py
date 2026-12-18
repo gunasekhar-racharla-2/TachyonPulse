@@ -8,6 +8,8 @@ import sys
 from datetime import datetime, timezone
 from typing import Any
 
+from app.core.audit import get_request_id
+
 
 class StructuredJsonFormatter(logging.Formatter):
     """Formats log records as single-line JSON payloads."""
@@ -47,6 +49,9 @@ class StructuredJsonFormatter(logging.Formatter):
             "logger": record.name,
             "message": record.getMessage(),
         }
+        req_id = get_request_id()
+        if req_id and "request_id" not in record.__dict__:
+            payload["request_id"] = req_id
         for key, value in record.__dict__.items():
             if key not in self._STANDARD_ATTRS and not key.startswith("_"):
                 payload[key] = value

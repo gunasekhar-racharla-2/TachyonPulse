@@ -5,11 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.api.dependencies import (
+    enforce_rate_limit,
     get_container,
-    get_optional_user,
+    get_current_user,
     require_mutation_role,
     resolve_owner_scope,
 )
@@ -40,11 +41,20 @@ router = APIRouter(tags=["sessions"])
     summary="Start a new profiling session",
 )
 async def create_session(
+    raw_request: Request,
     request: SessionCreateRequest,
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionResponse:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="session creation")
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="session_create",
+        max_requests=container.settings.rate_limit_session_max,
+        window_sec=container.settings.rate_limit_session_window_sec,
+        actor=caller,
+    )
     create_owner, _ = resolve_owner_scope(caller, resource_label="sessions")
     return await container.session_manager.start_session(
         request, owner_id=create_owner, caller=caller
@@ -55,7 +65,7 @@ async def create_session(
 async def list_sessions(
     limit: int = Query(default=50, ge=1, le=200),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[SessionResponse]:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
@@ -76,7 +86,7 @@ async def get_session_detail(
     metrics_limit: int = Query(default=100, ge=1, le=500),
     snapshots_limit: int = Query(default=25, ge=1, le=100),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionDetailResponse:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
@@ -117,12 +127,21 @@ def _build_session_detail(
     summary="Export profiling session summary, metrics, and snapshots as JSON or standalone HTML",
 )
 async def export_session_report(
+    raw_request: Request,
     session_id: str,
     format: Literal["json", "html"] = Query(default="json"),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="export_report",
+        max_requests=container.settings.rate_limit_export_max,
+        window_sec=container.settings.rate_limit_export_window_sec,
+        actor=caller,
+    )
     safe_id = sanitize_resource_id(session_id)
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
     detail = await asyncio.to_thread(
@@ -159,7 +178,7 @@ async def export_session_report(
 async def stop_session(
     session_id: str,
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> SessionResponse:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="session stop")
@@ -177,7 +196,7 @@ async def list_session_metrics(
     metric_type: Literal["resource", "async", "thread"] | None = Query(default=None),
     limit: int = Query(default=200, ge=1, le=1000),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[MetricRecord]:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="sessions")
@@ -197,11 +216,20 @@ async def list_session_metrics(
     summary="Capture and persist a manual profiling snapshot",
 )
 async def create_snapshot(
+    raw_request: Request,
     request: SnapshotCreateRequest | None = None,
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> SnapshotResponse:
     require_mutation_role(caller, allowed_roles=("operator", "admin"), operation="snapshot creation")
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="profiling_exec",
+        max_requests=container.settings.rate_limit_profiling_max,
+        window_sec=container.settings.rate_limit_profiling_window_sec,
+        actor=caller,
+    )
     params = request or SnapshotCreateRequest()
     create_owner, filter_owner = resolve_owner_scope(caller, resource_label="snapshots")
     return await container.session_manager.capture_snapshot(
@@ -218,7 +246,7 @@ async def list_snapshots(
     snapshot_type: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> list[SnapshotResponse]:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
@@ -239,7 +267,7 @@ async def list_snapshots(
 async def get_snapshot(
     snapshot_id: str,
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> SnapshotResponse:
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
@@ -255,12 +283,21 @@ async def get_snapshot(
     summary="Export diagnostic snapshot as downloadable JSON or standalone HTML",
 )
 async def export_snapshot(
+    raw_request: Request,
     snapshot_id: str,
     format: Literal["json", "html"] = Query(default="json"),
     include_all: bool = Query(default=False),
-    caller: UserResponse | None = Depends(get_optional_user),
+    caller: UserResponse = Depends(get_current_user),
     container: AppContainer = Depends(get_container),
 ) -> Response:
+    enforce_rate_limit(
+        container,
+        raw_request,
+        bucket="export_report",
+        max_requests=container.settings.rate_limit_export_max,
+        window_sec=container.settings.rate_limit_export_window_sec,
+        actor=caller,
+    )
     safe_id = sanitize_resource_id(snapshot_id)
     _, filter_owner = resolve_owner_scope(caller, include_all=include_all, resource_label="snapshots")
     snapshot = await asyncio.to_thread(

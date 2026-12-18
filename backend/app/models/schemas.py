@@ -789,6 +789,12 @@ class LogoutResponse(BaseModel):
     jti: str
 
 
+class WsTicketResponse(BaseModel):
+    ticket: str
+    expires_in: int
+    expires_at: datetime
+
+
 class UserStatusUpdateRequest(BaseModel):
     is_active: bool | None = None
     role: UserRole | None = None

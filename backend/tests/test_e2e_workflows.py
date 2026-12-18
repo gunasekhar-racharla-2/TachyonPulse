@@ -180,7 +180,19 @@ def test_ws_rejects_oversized_control_message(tmp_path: Path) -> None:
     )
     app = create_app(settings)
     with TestClient(app) as client:
-        with client.websocket_connect("/api/v1/ws/metrics?interval_ms=500") as ws:
+        client.post(
+            "/api/v1/auth/bootstrap",
+            json={"username": "e2e_ws_admin", "password": "AdminPassword!2026"},
+        )
+        tok = client.post(
+            "/api/v1/auth/login",
+            json={"username": "e2e_ws_admin", "password": "AdminPassword!2026"},
+        ).json()["access_token"]
+        ticket = client.post(
+            "/api/v1/auth/ws-ticket",
+            headers={"Authorization": f"Bearer {tok}"},
+        ).json()["ticket"]
+        with client.websocket_connect(f"/api/v1/ws/metrics?ticket={ticket}&interval_ms=500") as ws:
             first = ws.receive_json()
             assert first["type"] == "telemetry"
 
@@ -220,7 +232,7 @@ async def test_live_uvicorn_e2e_concurrent_ws_and_workflow(tmp_path: Path) -> No
     )
 
     base_http = f"http://127.0.0.1:{port}"
-    ws_url = f"ws://127.0.0.1:{port}/api/v1/ws/metrics?interval_ms=500"
+    ws_base = f"ws://127.0.0.1:{port}/api/v1/ws/metrics?interval_ms=500"
 
     try:
         # Poll real HTTP /health until live server binds cleanly
@@ -237,10 +249,24 @@ async def test_live_uvicorn_e2e_concurrent_ws_and_workflow(tmp_path: Path) -> No
                 await asyncio.sleep(0.1)
             assert ready, "Live Uvicorn server failed to become healthy within 5s."
 
+            await client.post(
+                "/api/v1/auth/bootstrap",
+                json={"username": "live_admin", "password": "AdminPassword!2026"},
+            )
+            login_resp = await client.post(
+                "/api/v1/auth/login",
+                json={"username": "live_admin", "password": "AdminPassword!2026"},
+            )
+            assert login_resp.status_code == 200
+            client.headers["Authorization"] = f"Bearer {login_resp.json()['access_token']}"
+
+            t1 = (await client.post("/api/v1/auth/ws-ticket")).json()["ticket"]
+            t2 = (await client.post("/api/v1/auth/ws-ticket")).json()["ticket"]
+
             # Two concurrent live WebSocket connections + control ping + reconnect
             async with (
-                websockets.connect(ws_url) as ws1,
-                websockets.connect(ws_url) as ws2,
+                websockets.connect(f"{ws_base}&ticket={t1}") as ws1,
+                websockets.connect(f"{ws_base}&ticket={t2}") as ws2,
             ):
                 msg1 = json.loads(await asyncio.wait_for(ws1.recv(), timeout=4.0))
                 msg2 = json.loads(await asyncio.wait_for(ws2.recv(), timeout=4.0))
@@ -257,8 +283,9 @@ async def test_live_uvicorn_e2e_concurrent_ws_and_workflow(tmp_path: Path) -> No
                         break
                 assert got_pong
 
-            # Reconnect after closing first connections
-            async with websockets.connect(ws_url) as ws_reconnected:
+            # Reconnect after closing first connections using a fresh single-use ticket
+            t3 = (await client.post("/api/v1/auth/ws-ticket")).json()["ticket"]
+            async with websockets.connect(f"{ws_base}&ticket={t3}") as ws_reconnected:
                 reconnected_msg = json.loads(
                     await asyncio.wait_for(ws_reconnected.recv(), timeout=4.0)
                 )

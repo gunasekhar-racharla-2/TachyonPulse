@@ -72,6 +72,33 @@ class Settings(BaseSettings):
     ws_min_interval_ms: int = Field(default=500, ge=100, le=5000)
     ws_max_interval_ms: int = Field(default=10000, ge=1000, le=60000)
     ws_max_connections: int = Field(default=50, ge=1, le=500)
+    ws_ticket_ttl_seconds: int = Field(default=30, ge=5, le=300)
+    ws_max_connections_per_user: int = Field(default=10, ge=1, le=100)
+    ws_message_rate_limit_count: int = Field(default=30, ge=5, le=1000)
+    ws_message_rate_limit_window_sec: int = Field(default=10, ge=1, le=300)
+
+    # SSRF & Rate Limiting (Phase 10 Day 4)
+    watchdog_ssrf_protection: bool = True
+    watchdog_allowed_hosts: list[str] = Field(default_factory=list)
+    watchdog_max_redirects: int = Field(default=0, ge=0, le=5)
+
+    rate_limit_enabled: bool = True
+    rate_limit_login_max: int = Field(default=10, ge=1, le=500)
+    rate_limit_login_window_sec: int = Field(default=60, ge=1, le=3600)
+    rate_limit_bootstrap_max: int = Field(default=5, ge=1, le=100)
+    rate_limit_bootstrap_window_sec: int = Field(default=300, ge=1, le=3600)
+    rate_limit_api_key_max: int = Field(default=20, ge=1, le=500)
+    rate_limit_api_key_window_sec: int = Field(default=60, ge=1, le=3600)
+    rate_limit_session_max: int = Field(default=20, ge=1, le=500)
+    rate_limit_session_window_sec: int = Field(default=60, ge=1, le=3600)
+    rate_limit_profiling_max: int = Field(default=20, ge=1, le=500)
+    rate_limit_profiling_window_sec: int = Field(default=60, ge=1, le=3600)
+    rate_limit_export_max: int = Field(default=30, ge=1, le=500)
+    rate_limit_export_window_sec: int = Field(default=60, ge=1, le=3600)
+    rate_limit_watchdog_max: int = Field(default=20, ge=1, le=500)
+    rate_limit_watchdog_window_sec: int = Field(default=60, ge=1, le=3600)
+    rate_limit_ws_connect_max: int = Field(default=20, ge=1, le=500)
+    rate_limit_ws_connect_window_sec: int = Field(default=60, ge=1, le=3600)
 
     regression_exec_time_pct_warning: float = Field(default=15.0, ge=1.0, le=1000.0)
     regression_exec_time_pct_critical: float = Field(default=40.0, ge=1.0, le=1000.0)
@@ -113,7 +140,7 @@ class Settings(BaseSettings):
         return Path(self.db_path)
 
     def validate_security_configuration(self) -> None:
-        """Enforce fail-closed auth configuration invariants on startup."""
+        """Enforce fail-closed auth, SSRF, rate-limit, CORS, and secret configuration invariants."""
         loopback_hosts = {"127.0.0.1", "localhost", "::1"}
         if self.auth_mode != "required":
             if self.environment == "production":
@@ -125,10 +152,34 @@ class Settings(BaseSettings):
                     "Unsafe configuration: TACHYON_AUTH_MODE='local_dev_bypass' is forbidden "
                     f"when binding to non-loopback host '{self.host}'."
                 )
-        if self.environment == "production" and not (self.auth_secret_key and self.auth_secret_key.strip()):
-            raise RuntimeError(
-                "Unsafe configuration: TACHYON_AUTH_SECRET_KEY must be set explicitly in production."
-            )
+        if self.environment == "production":
+            secret = (self.auth_secret_key or "").strip()
+            weak_secrets = {"changeme", "change-me", "secret", "default", "dev-secret", "development"}
+            if not secret or len(secret) < 16 or secret.lower() in weak_secrets or len(set(secret)) < 6:
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_AUTH_SECRET_KEY must be a strong secret in production."
+                )
+            if self.debug:
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_DEBUG must be false in production."
+                )
+            if self.allow_workload_simulator:
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_ALLOW_WORKLOAD_SIMULATOR cannot be enabled in production."
+                )
+            if not self.rate_limit_enabled:
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_RATE_LIMIT_ENABLED must be true in production."
+                )
+            if not self.watchdog_ssrf_protection:
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_WATCHDOG_SSRF_PROTECTION must be true in production."
+                )
+            clean_origins = [o.strip() for o in self.cors_origins if o.strip()]
+            if not clean_origins or any("*" in o for o in clean_origins):
+                raise RuntimeError(
+                    "Unsafe configuration: TACHYON_CORS_ORIGINS must define explicit trusted origins without wildcards in production."
+                )
         if self.max_active_sessions_per_user > self.max_active_sessions_global:
             raise RuntimeError(
                 "Invalid configuration: TACHYON_MAX_ACTIVE_SESSIONS_PER_USER cannot exceed "
