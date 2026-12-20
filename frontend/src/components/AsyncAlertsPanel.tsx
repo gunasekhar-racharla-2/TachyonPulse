@@ -1,5 +1,6 @@
 import { AlertTriangle, Play, ShieldAlert, Zap } from "lucide-react";
 import { useState } from "react";
+import { useAuth } from "../auth/AuthContext";
 import {
   ApiError,
   simulateAsyncWorkload,
@@ -19,6 +20,7 @@ export function AsyncAlertsPanel({
   isCurrentProcess,
   unavailableReason,
 }: AsyncAlertsPanelProps) {
+  const { canMutate, canSimulateWorkload, isViewer } = useAuth();
   const [taskFilter, setTaskFilter] = useState<"all" | "pending" | "done" | "failed">("all");
   const [thresholdInput, setThresholdInput] = useState<string>("");
   const [simRunning, setSimRunning] = useState(false);
@@ -140,7 +142,13 @@ export function AsyncAlertsPanel({
               <button
                 type="button"
                 onClick={handleUpdateThreshold}
-                className="rounded bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700"
+                disabled={!canMutate}
+                title={
+                  !canMutate
+                    ? "Viewer role is read-only and cannot modify profiler thresholds."
+                    : "Update event-loop blocker threshold"
+                }
+                className="rounded bg-slate-800 px-2 py-0.5 text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 Set Threshold
               </button>
@@ -156,8 +164,13 @@ export function AsyncAlertsPanel({
               <button
                 type="button"
                 onClick={handleSimulateBlocker}
-                disabled={simRunning}
-                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/30 disabled:opacity-50"
+                disabled={simRunning || !canSimulateWorkload}
+                title={
+                  !canSimulateWorkload
+                    ? "Administrator role (with backend workload simulator enabled) required."
+                    : "Inject controlled synthetic async blocker"
+                }
+                className="inline-flex items-center gap-1.5 rounded-md border border-amber-500/35 bg-amber-500/20 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/30 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Play className="h-3.5 w-3.5" />
                 {simRunning ? "Simulating..." : "Simulate Loop Blocker"}
@@ -165,6 +178,12 @@ export function AsyncAlertsPanel({
             </div>
           </div>
         </div>
+
+        {isViewer && (
+          <div className="mb-3 rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300">
+            Read-only viewer role: lag threshold changes and synthetic blocker simulation are disabled.
+          </div>
+        )}
 
         {actionMessage && (
           <div className="mb-3 rounded-lg border border-cyan-500/30 bg-cyan-950/30 px-3 py-2 text-xs text-cyan-200">

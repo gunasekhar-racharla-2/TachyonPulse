@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { DifferentialProfilingPage } from "../pages/DifferentialProfilingPage";
+import type { TokenResponse } from "../types/auth";
 import type {
   ComparisonResultResponse,
   ComparisonSummaryResponse,
@@ -230,6 +231,16 @@ describe("Differential Profiling Page & App Navigation", () => {
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input);
+        if (url.includes("/api/v1/auth/ws-ticket")) {
+          return new Response(
+            JSON.stringify({
+              ticket: "ws1_diff_test",
+              expires_at: "2099-01-01T00:00:00Z",
+              expires_in_seconds: 30,
+            }),
+            { status: 200 },
+          );
+        }
         if (url.includes("/api/v1/capabilities")) {
           return new Response(
             JSON.stringify({
@@ -307,16 +318,44 @@ describe("Differential Profiling Page & App Navigation", () => {
     fireEvent.click(rects[1]);
     expect(screen.getByText("Reset Zoom")).toBeInTheDocument();
 
-    // Verify HTML download link.
-    const reportLinks = screen.getAllByRole("link", { name: /HTML Report/i });
-    expect(reportLinks[0]).toHaveAttribute(
-      "href",
-      expect.stringContaining(`/api/v1/comparisons/${sampleComparison.id}/report`),
-    );
+    // Verify authenticated HTML download button.
+    const createObjectUrl = vi.fn(() => "blob:diff-html");
+    const revokeObjectUrl = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrl,
+      revokeObjectURL: revokeObjectUrl,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    const reportButtons = screen.getAllByRole("button", { name: /HTML Report/i });
+    fireEvent.click(reportButtons[0]);
+    await waitFor(() => {
+      expect(createObjectUrl).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrl).toHaveBeenCalledWith("blob:diff-html");
+    });
+    const fetchCalls = vi.mocked(fetch).mock.calls.map(([arg]) => String(arg));
+    expect(
+      fetchCalls.some((u) => u.includes(`/api/v1/comparisons/${sampleComparison.id}/report`)),
+    ).toBe(true);
   });
 
   it("switches cleanly between Live Monitoring and Differential Profiling in App", async () => {
-    render(<App />);
+    const token: TokenResponse = {
+      access_token: "tp_test_diff_token",
+      token_type: "bearer",
+      expires_in: 3600,
+      expires_at: "2099-01-01T00:00:00Z",
+      user: {
+        id: "usr-op",
+        username: "operator1",
+        role: "operator",
+        is_active: true,
+        created_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-10T10:00:00Z",
+      },
+    };
+    render(<App initialTokenResponse={token} />);
     expect(screen.getByText("Live Monitoring")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Differential Profiling/i }));
     await waitFor(() => {

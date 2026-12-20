@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { buildWsMetricsUrl, getDefaultWsIntervalMs } from "../services/apiClient";
+import { useAuth } from "../auth/AuthContext";
+import {
+  ApiError,
+  buildWsMetricsUrl,
+  getDefaultWsIntervalMs,
+  issueWsTicket,
+} from "../services/apiClient";
+import { getInMemoryAuthToken } from "../services/authTokenStore";
 import type {
   TelemetryPoint,
   WsConnectionStatus,
@@ -29,7 +36,10 @@ export interface LiveTelemetryState {
 }
 
 export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetryState {
-  const [status, setStatus] = useState<WsConnectionStatus>("connecting");
+  const { isProviderMounted, isAuthenticated } = useAuth();
+  const [status, setStatus] = useState<WsConnectionStatus>(
+    !isProviderMounted || isAuthenticated ? "connecting" : "disconnected",
+  );
   const [telemetry, setTelemetry] = useState<WsTelemetryMessage | null>(null);
   const [history, setHistory] = useState<TelemetryPoint[]>([]);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
@@ -44,10 +54,15 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
   const reconnectTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const pausedRef = useRef(false);
+  const providerMountedRef = useRef(isProviderMounted);
+  const authActiveRef = useRef(isAuthenticated || getInMemoryAuthToken() !== null);
+  providerMountedRef.current = isProviderMounted;
+  authActiveRef.current = isAuthenticated;
   const attemptRef = useRef(0);
   const selectedPidRef = useRef<number | null>(initialPid);
   const pendingSwitchPidRef = useRef<number | null>(null);
   const intervalMsRef = useRef<number>(intervalMs);
+  const connectSeqRef = useRef(0);
 
   const clearReconnectTimer = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -70,19 +85,73 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
     }
   }, []);
 
-  const connect = useCallback(() => {
+  const connect = useCallback(async () => {
     if (!mountedRef.current || pausedRef.current) {
       return;
     }
+    const token = getInMemoryAuthToken();
+    const hasToken = token !== null;
+    if (providerMountedRef.current && (!authActiveRef.current || !hasToken)) {
+      clearReconnectTimer();
+      closeActiveSocket();
+      setStatus("disconnected");
+      return;
+    }
+
+    const connectSeq = ++connectSeqRef.current;
     clearReconnectTimer();
     closeActiveSocket();
 
     setStatus(attemptRef.current > 0 ? "reconnecting" : "connecting");
-    const url = buildWsMetricsUrl(selectedPidRef.current, intervalMsRef.current);
+
+    let wsUrl: string;
+    if (hasToken) {
+      try {
+        const ticketRes = await issueWsTicket();
+        if (
+          !mountedRef.current ||
+          pausedRef.current ||
+          connectSeqRef.current !== connectSeq ||
+          getInMemoryAuthToken() === null
+        ) {
+          return;
+        }
+        wsUrl = buildWsMetricsUrl(
+          selectedPidRef.current,
+          intervalMsRef.current,
+          ticketRes.ticket,
+        );
+      } catch (err) {
+        if (!mountedRef.current || pausedRef.current || connectSeqRef.current !== connectSeq) {
+          return;
+        }
+        if (err instanceof ApiError && err.status === 401) {
+          setStatus("disconnected");
+          setErrorMessage(err.message);
+          return;
+        }
+        attemptRef.current += 1;
+        setReconnectAttempt(attemptRef.current);
+        setStatus("reconnecting");
+        setErrorMessage(
+          err instanceof Error
+            ? `Failed to acquire WebSocket ticket: ${err.message}`
+            : "Failed to acquire WebSocket authentication ticket.",
+        );
+        const delayMs = Math.min(10000, 1000 * 2 ** Math.min(attemptRef.current - 1, 4));
+        reconnectTimerRef.current = window.setTimeout(() => {
+          void connect();
+        }, delayMs);
+        return;
+      }
+    } else {
+      // Unwrapped isolated unit tests run without in-memory token.
+      wsUrl = buildWsMetricsUrl(selectedPidRef.current, intervalMsRef.current);
+    }
 
     let ws: WebSocket;
     try {
-      ws = new WebSocket(url);
+      ws = new WebSocket(wsUrl);
     } catch (err) {
       setStatus("error");
       setErrorMessage(
@@ -177,25 +246,40 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
         return;
       }
       wsRef.current = null;
+      if (providerMountedRef.current && (!authActiveRef.current || getInMemoryAuthToken() === null)) {
+        // Logged out or token expired — do not loop reconnects cleanly.
+        setStatus("disconnected");
+        return;
+      }
       attemptRef.current += 1;
       setReconnectAttempt(attemptRef.current);
       setStatus("reconnecting");
       const delayMs = Math.min(10000, 1000 * 2 ** Math.min(attemptRef.current - 1, 4));
       reconnectTimerRef.current = window.setTimeout(() => {
-        connect();
+        void connect();
       }, delayMs);
     };
   }, [clearReconnectTimer, closeActiveSocket]);
 
   useEffect(() => {
     mountedRef.current = true;
-    connect();
+    if (isProviderMounted && (!isAuthenticated || getInMemoryAuthToken() === null)) {
+      clearReconnectTimer();
+      closeActiveSocket();
+      setStatus("disconnected");
+      return () => {
+        mountedRef.current = false;
+        clearReconnectTimer();
+        closeActiveSocket();
+      };
+    }
+    void connect();
     return () => {
       mountedRef.current = false;
       clearReconnectTimer();
       closeActiveSocket();
     };
-  }, [clearReconnectTimer, closeActiveSocket, connect]);
+  }, [clearReconnectTimer, closeActiveSocket, connect, isAuthenticated, isProviderMounted]);
 
   const selectPid = useCallback(
     (pid: number | null) => {
@@ -212,7 +296,7 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
         ws.send(JSON.stringify({ action: "set_pid", pid }));
       } else if (!pausedRef.current) {
         attemptRef.current = 0;
-        connect();
+        void connect();
       }
     },
     [connect],
@@ -241,7 +325,7 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
     setIsPaused(false);
     attemptRef.current = 0;
     setReconnectAttempt(0);
-    connect();
+    void connect();
   }, [connect]);
 
   const reconnectNow = useCallback(() => {
@@ -249,7 +333,7 @@ export function useLiveTelemetry(initialPid: number | null = null): LiveTelemetr
     setIsPaused(false);
     attemptRef.current = 0;
     setReconnectAttempt(0);
-    connect();
+    void connect();
   }, [connect]);
 
   return {

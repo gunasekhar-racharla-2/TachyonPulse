@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { SessionsSnapshotsPage } from "../pages/SessionsSnapshotsPage";
+import type { TokenResponse } from "../types/auth";
 import type {
   SessionDetailResponse,
   SessionResponse,
@@ -233,10 +234,33 @@ describe("Sessions & Snapshots Browsing Page", () => {
       expect(screen.getByText(/External stack trace unavailable without py-spy/i)).toBeInTheDocument();
     });
 
-    const jsonLink = screen.getByRole("link", { name: /Export JSON/i });
-    const htmlLink = screen.getByRole("link", { name: /Export HTML/i });
-    expect(jsonLink.getAttribute("href")).toContain("/api/v1/snapshots/snap-diag-1/export?format=json");
-    expect(htmlLink.getAttribute("href")).toContain("/api/v1/snapshots/snap-diag-1/export?format=html");
+    const createObjectUrl = vi.fn(() => "blob:snap-test");
+    const revokeObjectUrl = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrl,
+      revokeObjectURL: revokeObjectUrl,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    const jsonBtn = screen.getByRole("button", { name: /Export JSON/i });
+    const htmlBtn = screen.getByRole("button", { name: /Export HTML/i });
+    fireEvent.click(jsonBtn);
+    await waitFor(() => {
+      expect(createObjectUrl).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrl).toHaveBeenCalledWith("blob:snap-test");
+    });
+    fireEvent.click(htmlBtn);
+    await waitFor(() => {
+      expect(createObjectUrl).toHaveBeenCalledTimes(2);
+    });
+    const snapFetchUrls = vi.mocked(fetch).mock.calls.map(([arg]) => String(arg));
+    expect(
+      snapFetchUrls.some((u) => u.includes("/api/v1/snapshots/snap-diag-1/export?format=json")),
+    ).toBe(true);
+    expect(
+      snapFetchUrls.some((u) => u.includes("/api/v1/snapshots/snap-diag-1/export?format=html")),
+    ).toBe(true);
 
     // Capture manual snapshot
     fireEvent.change(screen.getByLabelText(/Manual snapshot label/i), {
@@ -249,8 +273,18 @@ describe("Sessions & Snapshots Browsing Page", () => {
   });
 
   it("navigates to Sessions & Snapshots from the top navbar in App", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
+      if (url.includes("/api/v1/auth/ws-ticket")) {
+        return new Response(
+          JSON.stringify({
+            ticket: "ws1_sess_test",
+            expires_at: "2099-01-01T00:00:00Z",
+            expires_in_seconds: 30,
+          }),
+          { status: 200 },
+        );
+      }
       if (url.includes("/api/v1/capabilities")) {
         return new Response(
           JSON.stringify({
@@ -274,6 +308,9 @@ describe("Sessions & Snapshots Browsing Page", () => {
           { status: 200 },
         );
       }
+      if (url.includes("/api/v1/sessions/sess-hist-1/export")) {
+        return new Response("{}", { status: 200 });
+      }
       if (url.includes("/api/v1/sessions/sess-hist-1")) {
         return new Response(JSON.stringify(sampleDetail), { status: 200 });
       }
@@ -286,8 +323,29 @@ describe("Sessions & Snapshots Browsing Page", () => {
       return new Response(JSON.stringify([]), { status: 200 });
     });
     vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: vi.fn(() => "blob:sess-json"),
+      revokeObjectURL: vi.fn(),
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
-    render(<App />);
+    const token: TokenResponse = {
+      access_token: "tp_test_sessions_token",
+      token_type: "bearer",
+      expires_in: 3600,
+      expires_at: "2099-01-01T00:00:00Z",
+      user: {
+        id: "usr-op",
+        username: "operator1",
+        role: "operator",
+        is_active: true,
+        created_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-10T10:00:00Z",
+      },
+    };
+
+    render(<App initialTokenResponse={token} />);
     fireEvent.click(screen.getByRole("button", { name: /Sessions & Snapshots/i }));
 
     await waitFor(() => {
@@ -296,13 +354,20 @@ describe("Sessions & Snapshots Browsing Page", () => {
       ).toBeInTheDocument();
     });
 
-    // Trigger session summary + direct compare handoff to Differential Profiling
+    // Trigger session summary + authenticated export + direct compare handoff to Differential Profiling
     fireEvent.click(screen.getByText("checkout-baseline"));
     await waitFor(() => {
       expect(screen.getByLabelText("Session Performance Summary")).toBeInTheDocument();
-      expect(screen.getByLabelText("Export Session JSON")).toHaveAttribute(
-        "href",
-        expect.stringContaining("/api/v1/sessions/sess-hist-1/export?format=json"),
+    });
+
+    fireEvent.click(screen.getByLabelText("Export Session JSON"));
+    await waitFor(() => {
+      const exportCall = fetchMock.mock.calls.find(([arg]) =>
+        String(arg).includes("/api/v1/sessions/sess-hist-1/export?format=json"),
+      );
+      expect(exportCall).toBeDefined();
+      expect(new Headers(exportCall?.[1]?.headers).get("Authorization")).toBe(
+        "Bearer tp_test_sessions_token",
       );
     });
 

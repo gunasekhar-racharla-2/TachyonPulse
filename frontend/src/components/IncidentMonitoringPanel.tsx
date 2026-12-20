@@ -11,13 +11,14 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
 import {
   ApiError,
   checkWatchTargetNow,
   createWatchTarget,
   deleteWatchTarget,
+  downloadSnapshotReport,
   getIncidentDetail,
-  getSnapshotExportUrl,
   listIncidents,
   listWatchTargets,
   updateIncidentStatus,
@@ -65,11 +66,13 @@ export function IncidentMonitoringPanel({
   defaultPid = null,
   processes = [],
 }: IncidentMonitoringPanelProps) {
+  const { canMutate, isViewer } = useAuth();
   const [targets, setTargets] = useState<WatchTargetResponse[]>([]);
   const [incidents, setIncidents] = useState<IncidentResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [downloadingFormat, setDownloadingFormat] = useState<"json" | "html" | null>(null);
 
   const [statusFilter, setStatusFilter] = useState<"all" | IncidentStatus>("all");
   const [search, setSearch] = useState("");
@@ -388,12 +391,23 @@ export function IncidentMonitoringPanel({
           <button
             type="button"
             onClick={handleAddTarget}
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30"
+            disabled={!canMutate}
+            title={
+              !canMutate ? "Viewer role is read-only and cannot register watch targets." : undefined
+            }
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Plus className="h-3.5 w-3.5" />
             Add Watch Target
           </button>
         </div>
+
+        {isViewer && (
+          <div className="mt-3 rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300">
+            Read-only viewer role: registering, running, deleting targets, and changing incident
+            states are disabled. Exporting accessible snapshots remains available.
+          </div>
+        )}
 
         {actionMessage && (
           <div className="mt-3 rounded-lg border border-cyan-500/30 bg-cyan-950/30 px-3 py-2 text-xs text-cyan-200">
@@ -438,8 +452,8 @@ export function IncidentMonitoringPanel({
                   <button
                     type="button"
                     onClick={() => void handleRunCheck(t.id)}
-                    disabled={checkingTargetId === t.id}
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                    disabled={!canMutate || checkingTargetId === t.id}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-[11px] text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Play className="h-3 w-3" />
                     {checkingTargetId === t.id ? "Checking..." : "Check Now"}
@@ -447,8 +461,9 @@ export function IncidentMonitoringPanel({
                   <button
                     type="button"
                     onClick={() => void handleDeleteTarget(t.id)}
+                    disabled={!canMutate}
                     aria-label={`Remove ${t.name}`}
-                    className="rounded border border-slate-800 p-1 text-slate-400 hover:border-rose-500/40 hover:text-rose-300"
+                    className="rounded border border-slate-800 p-1 text-slate-400 hover:border-rose-500/40 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -583,7 +598,7 @@ export function IncidentMonitoringPanel({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {selectedDetail.incident.status !== "recovered" && (
+                  {canMutate && selectedDetail.incident.status !== "recovered" && (
                     <button
                       type="button"
                       onClick={() =>
@@ -597,22 +612,52 @@ export function IncidentMonitoringPanel({
                   )}
                   {selectedDetail.snapshot && (
                     <>
-                      <a
-                        href={getSnapshotExportUrl(selectedDetail.snapshot.id, "json")}
-                        download
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+                      <button
+                        type="button"
+                        disabled={downloadingFormat !== null}
+                        onClick={() => {
+                          const snapId = selectedDetail.snapshot?.id;
+                          if (!snapId) return;
+                          setDownloadingFormat("json");
+                          setError(null);
+                          void downloadSnapshotReport(snapId, "json")
+                            .catch((err) => {
+                              setError(
+                                err instanceof ApiError
+                                  ? err.message
+                                  : "Failed to download JSON snapshot.",
+                              );
+                            })
+                            .finally(() => setDownloadingFormat(null));
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        JSON
-                      </a>
-                      <a
-                        href={getSnapshotExportUrl(selectedDetail.snapshot.id, "html")}
-                        download
-                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-xs text-cyan-200 hover:bg-cyan-500/25"
+                        {downloadingFormat === "json" ? "Exporting..." : "JSON"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={downloadingFormat !== null}
+                        onClick={() => {
+                          const snapId = selectedDetail.snapshot?.id;
+                          if (!snapId) return;
+                          setDownloadingFormat("html");
+                          setError(null);
+                          void downloadSnapshotReport(snapId, "html")
+                            .catch((err) => {
+                              setError(
+                                err instanceof ApiError
+                                  ? err.message
+                                  : "Failed to download HTML snapshot report.",
+                              );
+                            })
+                            .finally(() => setDownloadingFormat(null));
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-xs text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" />
-                        HTML Report
-                      </a>
+                        {downloadingFormat === "html" ? "Exporting..." : "HTML Report"}
+                      </button>
                     </>
                   )}
                 </div>

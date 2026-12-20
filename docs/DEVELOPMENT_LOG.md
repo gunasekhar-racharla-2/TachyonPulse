@@ -376,3 +376,26 @@ Implemented **Phase 10 Day 4** eliminating unauthenticated operational endpoints
 - Frontend UI authentication screen, API key management UI, and browser `/api/v1/auth/ws-ticket` integration remain scheduled for Day 5 (`npm test` mocks fetch/WebSocket in unit tests cleanly).
 - **Next (Day 5):** React login & initial bootstrap UI, Bearer token session management, API key management UI, role-aware dashboard navigation, and WebSocket ticket handshake integration.
 
+---
+
+## 2026-12-18 — Phase 10 Day 5: Frontend Authentication, Authenticated Exports, WS Tickets & RBAC UX
+Implemented **Phase 10 Day 5** integrating the React TypeScript frontend with Phase 10 backend security while leaving Day 4 backend rules unmodified.
+
+### Day 5 Implemented Modules & Features
+- **In-Memory Session Store & Auth Provider (`frontend/src/types/auth.ts`, `frontend/src/services/authTokenStore.ts`, `frontend/src/auth/AuthContext.tsx`):** Stored bearer tokens exclusively in JS memory (never `localStorage`, `sessionStorage`, URLs, or logs), added expiry timers, `401` interception returning to login, explicit `/api/v1/auth/logout` revocation, and role capability flags (`canMutate`, `canSimulateWorkload`, `isAdmin`, `isViewer`).
+- **Sign-In, Bootstrap & Top Nav Gate (`frontend/src/components/LoginView.tsx`, `frontend/src/App.tsx`):** Gated unauthenticated visits to Sign In + Initial Admin Bootstrap (handling `409 Conflict` switch cleanly), added user/role badge, `Sign Out` trigger, and lazy-loaded `Access & Admin` / `API Keys` view (`?view=access`).
+- **Centralized REST Client & Authenticated Blob Downloads (`frontend/src/services/apiClient.ts`, `IncidentMonitoringPanel.tsx`, `DifferentialProfilingPage.tsx`, `SessionsSnapshotsPage.tsx`):** Attaches `Authorization: Bearer` headers, supports both `error.message` and `detail` error responses, migrated `deleteWatchTarget` off raw `fetch`, and converted all 8 unauthenticated `<a href>` export links to authenticated `fetch` + `Blob` + `URL.revokeObjectURL` downloads.
+- **Single-Use WebSocket Tickets (`frontend/src/hooks/useLiveTelemetry.ts`):** Acquires a fresh `POST /api/v1/auth/ws-ticket` ticket for every connect/reconnect (`?ticket=ws1_...`), never embeds bearer tokens/API keys in WS URLs, halts reconnect on logout/`401`, and cancels timers cleanly on unmount.
+- **API Keys, Admin Controls & RBAC (`frontend/src/pages/AccessSecurityPage.tsx`, `utils/formatters.ts`, profiling/incident panels):** Built API key creation with one-time secret banner, clipboard copy, two-step revoke confirmation, `formatDateTime` support, Admin-only team user management and confirmed `legacy_unowned` claiming, plus read-only UI states for `viewer` accounts.
+- **Frontend Security Suite (`frontend/src/__tests__/AuthAndSecurity.test.tsx`, existing test updates):** Added comprehensive Vitest coverage for login/bootstrap/409/logout/401/WS-ticket-rotation/API-keys/RBAC/authenticated Blob downloads.
+
+### Verified Results (Post-Final Code Edit)
+- **Full Backend (`pytest backend/tests -v`):** **94 passed, 1 warning in 65.64s**.
+- **Frontend Suite (`npm test -- --run`):** **20 passed across 5 test files in 12.32s**.
+- **Frontend Production Build (`npm run build`):** Built cleanly (`tsc -b && vite build`) in **6.87s**.
+- **Live Browser E2E Verification (Headless Chrome Playwright against Uvicorn + Vite dev server, isolated temp DB):** Verified unauthenticated gate, Admin bootstrap -> `?ticket=ws1_` WebSocket stream, page reload resetting in-memory session cleanly, API key one-time secret/copy/dismiss/revoke, Admin provisioning a `viewer` user, authenticated Session JSON Blob export download, viewer read-only UI gating across views, and zero horizontal overflow at `1440x900` and `390x844` with **0 console errors** and **0 page errors**.
+- **Reports:** [`docs/PHASE10_DAY5_REPORT.md`](./PHASE10_DAY5_REPORT.md), [`docs/PHASE10_FRONTEND_AUTH_GUIDE.md`](./PHASE10_FRONTEND_AUTH_GUIDE.md).
+
+### Remaining Limitations & Day 6 Objectives
+- Memory-only auth state intentionally requires re-authentication after a full browser page reload (no `HttpOnly` refresh-cookie endpoint exists on the backend).
+- **Next (Day 6):** Final security regression validation, complete documentation polish, and production deployment verification.

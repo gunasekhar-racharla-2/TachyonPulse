@@ -1,4 +1,15 @@
 import type {
+  ApiKeyCreatedResponse,
+  ApiKeyResponse,
+  LegacyClaimResponse,
+  LegacySummaryResponse,
+  LogoutResponse,
+  TokenResponse,
+  UserResponse,
+  UserRole,
+  WsTicketResponse,
+} from "../types/auth";
+import type {
   AsyncMetricsSnapshot,
   CapabilitiesResponse,
   ComparisonResultResponse,
@@ -19,8 +30,10 @@ import type {
   WatchTargetResponse,
   WorkloadSimulationResponse,
 } from "../types/telemetry";
+import { getInMemoryAuthToken, notifyUnauthorizedSession } from "./authTokenStore";
 
 const DEFAULT_API_BASE = "http://127.0.0.1:8000";
+const DEFAULT_REQUEST_TIMEOUT_MS = 20000;
 
 function trimTrailingSlash(url: string): string {
   return url.replace(/\/+$/, "");
@@ -54,8 +67,15 @@ export function getDefaultWsIntervalMs(): number {
   return 2000;
 }
 
-export function buildWsMetricsUrl(pid?: number | null, intervalMs = 2000): string {
+export function buildWsMetricsUrl(
+  pid?: number | null,
+  intervalMs = 2000,
+  ticket?: string | null,
+): string {
   const params = new URLSearchParams();
+  if (ticket && ticket.trim()) {
+    params.set("ticket", ticket.trim());
+  }
   if (pid !== undefined && pid !== null) {
     params.set("pid", String(pid));
   }
@@ -82,38 +102,263 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const url = `${getApiBaseUrl()}${path}`;
-  const response = await fetch(url, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-  });
+interface RequestOptions {
+  skipAuth?: boolean;
+  timeoutMs?: number;
+}
 
-  if (!response.ok) {
-    let message = `Request failed (${response.status})`;
-    let code = "http_error";
-    let details: Record<string, unknown> = {};
-    try {
-      const body = await response.json();
-      if (body?.error) {
-        message = body.error.message || message;
-        code = body.error.code || code;
-        details = body.error.details || {};
-      }
-    } catch {
-      // Ignore non-JSON error bodies.
+async function parseErrorResponse(response: Response): Promise<ApiError> {
+  let message = `Request failed (${response.status})`;
+  let code = "http_error";
+  let details: Record<string, unknown> = {};
+  try {
+    const body = await response.json();
+    if (body?.error) {
+      message = body.error.message || message;
+      code = body.error.code || code;
+      details = body.error.details || {};
+    } else if (typeof body?.detail === "string" && body.detail.trim()) {
+      message = body.detail;
     }
-    throw new ApiError(message, response.status, code, details);
+  } catch {
+    // Ignore non-JSON error payloads safely.
+  }
+  if (response.status === 403 && !message.toLowerCase().includes("permission")) {
+    message = `Permission denied: ${message}`;
+  }
+  return new ApiError(message, response.status, code, details);
+}
+
+function createAbortSignalWithTimeout(
+  timeoutMs: number,
+  externalSignal?: AbortSignal | null,
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      controller.abort();
+    } else {
+      externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+    }
   }
 
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      window.clearTimeout(timer);
+      externalSignal?.removeEventListener("abort", onExternalAbort);
+    },
+  };
+}
+
+async function performAuthorizedFetch(
+  path: string,
+  init?: RequestInit,
+  options: RequestOptions = {},
+): Promise<Response> {
+  const { skipAuth = false, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = options;
+  const token = skipAuth ? null : getInMemoryAuthToken();
+
+  const headers = new Headers(init?.headers);
+  if (!headers.has("Content-Type") && init?.body !== undefined) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+
+  const { signal, cleanup } = createAbortSignalWithTimeout(timeoutMs, init?.signal);
+  try {
+    const response = await fetch(`${getApiBaseUrl()}${path}`, {
+      ...init,
+      headers,
+      signal,
+    });
+
+    if (!response.ok) {
+      const apiErr = await parseErrorResponse(response);
+      if (response.status === 401 && !skipAuth && token) {
+        notifyUnauthorizedSession(
+          apiErr.message || "Your authentication session has expired or was revoked.",
+        );
+      }
+      throw apiErr;
+    }
+
+    return response;
+  } finally {
+    cleanup();
+  }
+}
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  options: RequestOptions = {},
+): Promise<T> {
+  const response = await performAuthorizedFetch(path, init, options);
+  if (response.status === 204) {
+    return undefined as T;
+  }
   return (await response.json()) as T;
 }
 
+function extractFilenameFromDisposition(
+  headerValue: string | null,
+  fallbackName: string,
+): string {
+  if (!headerValue) {
+    return fallbackName;
+  }
+  const match = headerValue.match(/filename="?([^";]+)"?/i);
+  if (!match || !match[1]) {
+    return fallbackName;
+  }
+  const sanitized = match[1].replace(/[\\/:*?"<>|\r\n]/g, "_").trim();
+  return sanitized || fallbackName;
+}
+
+export async function downloadAuthenticatedReport(
+  path: string,
+  fallbackFilename: string,
+): Promise<void> {
+  const response = await performAuthorizedFetch(
+    path,
+    { method: "GET" },
+    { timeoutMs: 30000 },
+  );
+  const blob = await response.blob();
+  const filename = extractFilenameFromDisposition(
+    response.headers.get("Content-Disposition"),
+    fallbackFilename,
+  );
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Authentication, Tickets, API Keys, Users & Legacy Administration
+// ---------------------------------------------------------------------------
+
+export function bootstrapAdmin(payload: {
+  username: string;
+  password: string;
+}): Promise<UserResponse> {
+  return requestJson<UserResponse>(
+    "/api/v1/auth/bootstrap",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { skipAuth: true },
+  );
+}
+
+export function loginUser(payload: {
+  username: string;
+  password: string;
+}): Promise<TokenResponse> {
+  return requestJson<TokenResponse>(
+    "/api/v1/auth/login",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { skipAuth: true },
+  );
+}
+
+export function logoutUser(): Promise<LogoutResponse> {
+  return requestJson<LogoutResponse>("/api/v1/auth/logout", { method: "POST" });
+}
+
+export function fetchCurrentUser(): Promise<UserResponse> {
+  return requestJson<UserResponse>("/api/v1/auth/me");
+}
+
+export function issueWsTicket(): Promise<WsTicketResponse> {
+  return requestJson<WsTicketResponse>("/api/v1/auth/ws-ticket", { method: "POST" });
+}
+
+export function createApiKey(payload: {
+  name: string;
+  role?: UserRole;
+  expires_in_days?: number | null;
+}): Promise<ApiKeyCreatedResponse> {
+  return requestJson<ApiKeyCreatedResponse>("/api/v1/auth/api-keys", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listApiKeys(includeAll = false): Promise<ApiKeyResponse[]> {
+  const query = includeAll ? "?include_all=true&limit=100" : "?limit=100";
+  return requestJson<ApiKeyResponse[]>(`/api/v1/auth/api-keys${query}`);
+}
+
+export function revokeApiKey(keyId: string, adminOverride = false): Promise<ApiKeyResponse> {
+  const query = adminOverride ? "?admin_override=true" : "";
+  return requestJson<ApiKeyResponse>(
+    `/api/v1/auth/api-keys/${encodeURIComponent(keyId)}${query}`,
+    { method: "DELETE" },
+  );
+}
+
+export function listUsers(limit = 100): Promise<UserResponse[]> {
+  return requestJson<UserResponse[]>(`/api/v1/auth/users?limit=${encodeURIComponent(limit)}`);
+}
+
+export function createUser(payload: {
+  username: string;
+  password: string;
+  role: UserRole;
+}): Promise<UserResponse> {
+  return requestJson<UserResponse>("/api/v1/auth/users", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateUserStatus(
+  userId: string,
+  payload: { is_active?: boolean; role?: UserRole },
+): Promise<UserResponse> {
+  return requestJson<UserResponse>(`/api/v1/auth/users/${encodeURIComponent(userId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchLegacySummary(): Promise<LegacySummaryResponse> {
+  return requestJson<LegacySummaryResponse>("/api/v1/auth/legacy/summary");
+}
+
+export function claimLegacyRecords(targetUserId: string): Promise<LegacyClaimResponse> {
+  return requestJson<LegacyClaimResponse>("/api/v1/auth/legacy/claim", {
+    method: "POST",
+    body: JSON.stringify({ target_user_id: targetUserId }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Health, Capabilities & Profiling Endpoints
+// ---------------------------------------------------------------------------
+
 export function fetchHealth(): Promise<HealthResponse> {
-  return requestJson<HealthResponse>("/api/v1/health");
+  return requestJson<HealthResponse>("/api/v1/health", undefined, { skipAuth: true });
 }
 
 export function fetchCapabilities(): Promise<CapabilitiesResponse> {
@@ -158,10 +403,14 @@ export function runCProfileCapture(payload: {
   top_n: number;
   session_id?: string | null;
 }): Promise<CProfileRunResponse> {
-  return requestJson<CProfileRunResponse>("/api/v1/profiler/cprofile", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
+  return requestJson<CProfileRunResponse>(
+    "/api/v1/profiler/cprofile",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    { timeoutMs: Math.max(20000, Math.round(payload.duration_sec * 1000) + 15000) },
+  );
 }
 
 export function listSessions(limit = 50): Promise<SessionResponse[]> {
@@ -260,8 +509,11 @@ export function getComparison(comparisonId: string): Promise<ComparisonResultRes
   );
 }
 
-export function getComparisonReportUrl(comparisonId: string): string {
-  return `${getApiBaseUrl()}/api/v1/comparisons/${encodeURIComponent(comparisonId)}/report`;
+export function downloadComparisonReport(comparisonId: string): Promise<void> {
+  return downloadAuthenticatedReport(
+    `/api/v1/comparisons/${encodeURIComponent(comparisonId)}/report`,
+    `tachyonpulse-comparison-${comparisonId.slice(0, 12)}.html`,
+  );
 }
 
 export function listWatchTargets(): Promise<WatchTargetResponse[]> {
@@ -286,12 +538,8 @@ export function createWatchTarget(payload: {
 }
 
 export function deleteWatchTarget(targetId: string): Promise<void> {
-  return fetch(`${getApiBaseUrl()}/api/v1/incidents/targets/${encodeURIComponent(targetId)}`, {
+  return requestJson<void>(`/api/v1/incidents/targets/${encodeURIComponent(targetId)}`, {
     method: "DELETE",
-  }).then((res) => {
-    if (!res.ok) {
-      throw new ApiError(`Failed to delete target (${res.status})`, res.status);
-    }
   });
 }
 
@@ -333,16 +581,22 @@ export function updateIncidentStatus(
   );
 }
 
-export function getSnapshotExportUrl(
+export function downloadSnapshotReport(
   snapshotId: string,
   format: "json" | "html",
-): string {
-  return `${getApiBaseUrl()}/api/v1/snapshots/${encodeURIComponent(snapshotId)}/export?format=${format}`;
+): Promise<void> {
+  return downloadAuthenticatedReport(
+    `/api/v1/snapshots/${encodeURIComponent(snapshotId)}/export?format=${format}`,
+    `tachyonpulse-snapshot-${snapshotId.slice(0, 12)}.${format}`,
+  );
 }
 
-export function getSessionExportUrl(
+export function downloadSessionReport(
   sessionId: string,
   format: "json" | "html",
-): string {
-  return `${getApiBaseUrl()}/api/v1/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`;
+): Promise<void> {
+  return downloadAuthenticatedReport(
+    `/api/v1/sessions/${encodeURIComponent(sessionId)}/export?format=${format}`,
+    `tachyonpulse-session-${sessionId}.${format}`,
+  );
 }

@@ -62,6 +62,25 @@ export function formatTimeShort(isoString: string | null | undefined): string {
   });
 }
 
+export function formatDateTime(isoString: string | null | undefined): string {
+  if (!isoString) {
+    return "—";
+  }
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
+  return date.toLocaleString([], {
+    year: "numeric",
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
 export function shortFilePath(path: string | null | undefined): string {
   if (!path) {
     return "<unknown>";

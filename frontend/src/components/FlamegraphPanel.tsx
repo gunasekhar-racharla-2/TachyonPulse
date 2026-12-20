@@ -1,6 +1,7 @@
 import * as d3 from "d3";
 import { Flame, Play, RotateCcw, Search, ShieldAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
 import { ApiError, runCProfileCapture } from "../services/apiClient";
 import type { CProfileRunResponse, FlameNode } from "../types/telemetry";
 import { shortFilePath } from "../utils/formatters";
@@ -44,6 +45,7 @@ export function FlamegraphPanel({
   isCurrentProcess,
   unavailableReason,
 }: FlamegraphPanelProps) {
+  const { canMutate } = useAuth();
   const [sourceMode, setSourceMode] = useState<"live" | "cprofile">("live");
   const [cprofileDuration, setCprofileDuration] = useState<number>(0.5);
   const [cprofileResult, setCprofileResult] = useState<CProfileRunResponse | null>(null);
@@ -235,8 +237,12 @@ export function FlamegraphPanel({
             <button
               type="button"
               onClick={handleRunCProfile}
-              disabled={cprofileLoading || !isCurrentProcess}
-              title="cProfile traces every Python function call for the selected window and adds active tracing CPU overhead while running."
+              disabled={cprofileLoading || !isCurrentProcess || !canMutate}
+              title={
+                !canMutate
+                  ? "Viewer role is read-only and cannot start on-demand cProfile captures."
+                  : "cProfile traces every Python function call for the selected window and adds active tracing CPU overhead while running."
+              }
               className="inline-flex items-center gap-1 rounded bg-orange-500/20 px-2 py-0.5 font-medium text-orange-300 transition hover:bg-orange-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Play className="h-3 w-3" />

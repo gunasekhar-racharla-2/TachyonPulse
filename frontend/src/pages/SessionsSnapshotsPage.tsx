@@ -11,14 +11,15 @@ import {
   Square,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
 import {
   ApiError,
   createSession,
   createSnapshot,
+  downloadSessionReport,
+  downloadSnapshotReport,
   getSessionDetail,
-  getSessionExportUrl,
   getSnapshot,
-  getSnapshotExportUrl,
   listSessions,
   listSnapshots,
   stopSession,
@@ -62,10 +63,12 @@ export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPag
   const [showRawJson, setShowRawJson] = useState(false);
 
   // Create session & manual snapshot forms
+  const { canMutate, isViewer } = useAuth();
   const [newSessionName, setNewSessionName] = useState("");
   const [newSessionPid, setNewSessionPid] = useState("");
   const [newSessionIntervalMs, setNewSessionIntervalMs] = useState(1000);
   const [snapshotLabel, setSnapshotLabel] = useState("manual-diagnostic");
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -317,10 +320,18 @@ export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPag
               />
             </label>
           </div>
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3 flex items-center justify-between gap-2">
+            {isViewer ? (
+              <span className="text-[11px] text-slate-400">
+                Read-only viewer role: creating sessions is disabled.
+              </span>
+            ) : (
+              <span />
+            )}
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30"
+              disabled={!canMutate}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Play className="h-3.5 w-3.5" />
               Start Session
@@ -353,7 +364,13 @@ export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPag
             <button
               type="button"
               onClick={() => void handleCaptureSnapshot()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/30"
+              disabled={!canMutate}
+              title={
+                !canMutate
+                  ? "Viewer role is read-only and cannot capture new snapshots."
+                  : undefined
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/20 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Camera className="h-3.5 w-3.5" />
               Capture Snapshot
@@ -440,7 +457,7 @@ export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPag
                         >
                           {sess.status}
                         </span>
-                        {sess.status === "active" && (
+                        {canMutate && sess.status === "active" && (
                           <button
                             type="button"
                             onClick={() => void handleStopSession(sess.id)}
@@ -516,25 +533,52 @@ export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPag
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <a
-                    href={getSessionExportUrl(selectedSessionDetail.session.id, "json")}
-                    download={`tachyonpulse-session-${selectedSessionDetail.session.id}.json`}
+                  <button
+                    type="button"
+                    disabled={downloadingKey !== null}
+                    onClick={() => {
+                      const sid = selectedSessionDetail.session.id;
+                      setDownloadingKey(`session-json-${sid}`);
+                      setError(null);
+                      void downloadSessionReport(sid, "json")
+                        .catch((err) => {
+                          setError(
+                            err instanceof ApiError
+                              ? err.message
+                              : "Failed to export session JSON.",
+                          );
+                        })
+                        .finally(() => setDownloadingKey(null));
+                    }}
                     aria-label="Export Session JSON"
-                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700"
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                   >
                     <Download className="h-3 w-3" />
                     Session JSON
-                  </a>
-                  <a
-                    href={getSessionExportUrl(selectedSessionDetail.session.id, "html")}
-                    target="_blank"
-                    rel="noreferrer"
+                  </button>
+                  <button
+                    type="button"
+                    disabled={downloadingKey !== null}
+                    onClick={() => {
+                      const sid = selectedSessionDetail.session.id;
+                      setDownloadingKey(`session-html-${sid}`);
+                      setError(null);
+                      void downloadSessionReport(sid, "html")
+                        .catch((err) => {
+                          setError(
+                            err instanceof ApiError
+                              ? err.message
+                              : "Failed to export session HTML.",
+                          );
+                        })
+                        .finally(() => setDownloadingKey(null));
+                    }}
                     aria-label="Export Session HTML"
-                    className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/30"
+                    className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
                   >
                     <Download className="h-3 w-3" />
                     Session HTML
-                  </a>
+                  </button>
                   {onCompareSession && (
                     <button
                       type="button"
@@ -756,20 +800,50 @@ export function SessionsSnapshotsPage({ onCompareSession }: SessionsSnapshotsPag
                   <FileCode2 className="h-3.5 w-3.5" />
                   {showRawJson ? "Structured View" : "Raw JSON"}
                 </button>
-                <a
-                  href={getSnapshotExportUrl(selectedSnapshot.id, "json")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700"
+                <button
+                  type="button"
+                  disabled={downloadingKey !== null}
+                  onClick={() => {
+                    const snapId = selectedSnapshot.id;
+                    setDownloadingKey(`snap-json-${snapId}`);
+                    setError(null);
+                    void downloadSnapshotReport(snapId, "json")
+                      .catch((err) => {
+                        setError(
+                          err instanceof ApiError
+                            ? err.message
+                            : "Failed to export snapshot JSON.",
+                        );
+                      })
+                      .finally(() => setDownloadingKey(null));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs text-slate-200 hover:bg-slate-700 disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Export JSON
-                </a>
-                <a
-                  href={getSnapshotExportUrl(selectedSnapshot.id, "html")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30"
+                </button>
+                <button
+                  type="button"
+                  disabled={downloadingKey !== null}
+                  onClick={() => {
+                    const snapId = selectedSnapshot.id;
+                    setDownloadingKey(`snap-html-${snapId}`);
+                    setError(null);
+                    void downloadSnapshotReport(snapId, "html")
+                      .catch((err) => {
+                        setError(
+                          err instanceof ApiError
+                            ? err.message
+                            : "Failed to export snapshot HTML.",
+                        );
+                      })
+                      .finally(() => setDownloadingKey(null));
+                  }}
+                  className="inline-flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-2.5 py-1 text-xs font-medium text-cyan-200 hover:bg-cyan-500/30 disabled:opacity-50"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Export HTML
-                </a>
+                </button>
               </div>
             )}
           </div>

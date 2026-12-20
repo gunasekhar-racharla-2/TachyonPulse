@@ -8,6 +8,7 @@ import { ProcessSelectorPanel } from "../components/ProcessSelectorPanel";
 import { ThreadDiagnosticsPanel } from "../components/ThreadDiagnosticsPanel";
 import { App } from "../App";
 import { DashboardPage } from "../pages/DashboardPage";
+import type { TokenResponse } from "../types/auth";
 import type {
   AsyncMetricsSnapshot,
   CapabilitiesResponse,
@@ -586,10 +587,38 @@ describe("TachyonPulse Dashboard & Components", () => {
     window.history.replaceState(null, "", "/?view=differential");
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response(JSON.stringify([]), { status: 200 })),
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/v1/auth/ws-ticket")) {
+          return new Response(
+            JSON.stringify({
+              ticket: "ws1_query_sync",
+              expires_at: "2099-01-01T00:00:00Z",
+              expires_in_seconds: 30,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify([]), { status: 200 });
+      }),
     );
 
-    render(<App />);
+    const token: TokenResponse = {
+      access_token: "tp_test_dashboard_token",
+      token_type: "bearer",
+      expires_in: 3600,
+      expires_at: "2099-01-01T00:00:00Z",
+      user: {
+        id: "usr-1",
+        username: "alice",
+        role: "operator",
+        is_active: true,
+        created_at: "2026-12-10T10:00:00Z",
+        updated_at: "2026-12-10T10:00:00Z",
+      },
+    };
+
+    render(<App initialTokenResponse={token} />);
     await waitFor(() => {
       expect(
         screen.getByRole("heading", { name: /Differential Profiling/i }),

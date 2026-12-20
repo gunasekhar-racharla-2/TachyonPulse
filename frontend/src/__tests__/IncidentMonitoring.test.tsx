@@ -229,13 +229,30 @@ describe("Incident Monitoring Panel & Live WebSocket Alerts", () => {
     });
     expect(screen.getByText("wait_for_lock()")).toBeInTheDocument();
     expect(screen.getByText("Capability Limitations for Target Process")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "JSON" })).toHaveAttribute(
-      "href",
-      expect.stringContaining("/api/v1/snapshots/snap-1/export?format=json"),
+    const createObjectUrl = vi.fn(() => "blob:inc-snap");
+    const revokeObjectUrl = vi.fn();
+    vi.stubGlobal("URL", {
+      ...URL,
+      createObjectURL: createObjectUrl,
+      revokeObjectURL: revokeObjectUrl,
+    });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    fireEvent.click(screen.getByRole("button", { name: "JSON" }));
+    await waitFor(() => {
+      expect(createObjectUrl).toHaveBeenCalledTimes(1);
+      expect(revokeObjectUrl).toHaveBeenCalledWith("blob:inc-snap");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "HTML Report" }));
+    await waitFor(() => {
+      expect(createObjectUrl).toHaveBeenCalledTimes(2);
+    });
+    const fetchUrls = vi.mocked(fetch).mock.calls.map(([arg]) => String(arg));
+    expect(fetchUrls.some((u) => u.includes("/api/v1/snapshots/snap-1/export?format=json"))).toBe(
+      true,
     );
-    expect(screen.getByRole("link", { name: "HTML Report" })).toHaveAttribute(
-      "href",
-      expect.stringContaining("/api/v1/snapshots/snap-1/export?format=html"),
+    expect(fetchUrls.some((u) => u.includes("/api/v1/snapshots/snap-1/export?format=html"))).toBe(
+      true,
     );
   });
 

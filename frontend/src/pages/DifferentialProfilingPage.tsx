@@ -11,13 +11,14 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useAuth } from "../auth/AuthContext";
 import { DifferentialFlamegraph } from "../components/DifferentialFlamegraph";
 import {
   ApiError,
   createComparison,
   createSession,
+  downloadComparisonReport,
   getComparison,
-  getComparisonReportUrl,
   listComparisons,
   listSessions,
   runCProfileCapture,
@@ -62,8 +63,10 @@ export function DifferentialProfilingPage({
 }: DifferentialProfilingPageProps = {}) {
   const [sessions, setSessions] = useState<SessionResponse[]>([]);
   const [history, setHistory] = useState<ComparisonSummaryResponse[]>([]);
+  const { canMutate, isViewer } = useAuth();
   const [loadingInit, setLoadingInit] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
   const [baselineId, setBaselineId] = useState<string>("");
   const [comparisonId, setComparisonId] = useState<string>("");
@@ -276,8 +279,13 @@ export function DifferentialProfilingPage({
             <button
               type="button"
               onClick={handleRecordSampleSession}
-              disabled={recording}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:opacity-50"
+              disabled={recording || !canMutate}
+              title={
+                !canMutate
+                  ? "Viewer role is read-only and cannot record profiling sessions."
+                  : undefined
+              }
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/25 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <PlusCircle className="h-3.5 w-3.5" />
               {recording ? "Recording (0.5s)..." : "Record Session + cProfile"}
@@ -365,7 +373,12 @@ export function DifferentialProfilingPage({
             <button
               type="button"
               onClick={handleCompare}
-              disabled={comparing || !baselineId || !comparisonId}
+              disabled={comparing || !baselineId || !comparisonId || !canMutate}
+              title={
+                !canMutate
+                  ? "Viewer role is read-only and cannot create new comparisons."
+                  : undefined
+              }
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Play className="h-3.5 w-3.5" />
@@ -373,6 +386,13 @@ export function DifferentialProfilingPage({
             </button>
           </div>
         </div>
+
+        {isViewer && (
+          <div className="mt-3 rounded-lg border border-slate-700/80 bg-slate-950/70 px-3 py-2 text-[11px] text-slate-300">
+            Read-only viewer role: recording sessions and creating new comparisons are disabled.
+            Viewing accessible comparison history and downloading reports remain enabled.
+          </div>
+        )}
 
         <div className="mt-3">
           <button
@@ -470,14 +490,27 @@ export function DifferentialProfilingPage({
                       <span className="font-mono text-slate-500">
                         {item.compatibility_status}
                       </span>
-                      <a
-                        href={getComparisonReportUrl(item.id)}
-                        download
-                        className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200"
+                      <button
+                        type="button"
+                        disabled={downloadingId === item.id}
+                        onClick={() => {
+                          setDownloadingId(item.id);
+                          setError(null);
+                          void downloadComparisonReport(item.id)
+                            .catch((err) => {
+                              setError(
+                                err instanceof ApiError
+                                  ? err.message
+                                  : "Failed to download HTML comparison report.",
+                              );
+                            })
+                            .finally(() => setDownloadingId(null));
+                        }}
+                        className="inline-flex items-center gap-1 text-cyan-300 hover:text-cyan-200 disabled:opacity-50"
                       >
                         <Download className="h-3 w-3" />
-                        HTML Report
-                      </a>
+                        {downloadingId === item.id ? "Downloading..." : "HTML Report"}
+                      </button>
                     </div>
                   </div>
                 );
@@ -522,14 +555,27 @@ export function DifferentialProfilingPage({
                     </p>
                   </div>
 
-                  <a
-                    href={getComparisonReportUrl(activeResult.id)}
-                    download
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25"
+                  <button
+                    type="button"
+                    disabled={downloadingId === activeResult.id}
+                    onClick={() => {
+                      setDownloadingId(activeResult.id);
+                      setError(null);
+                      void downloadComparisonReport(activeResult.id)
+                        .catch((err) => {
+                          setError(
+                            err instanceof ApiError
+                              ? err.message
+                              : "Failed to download HTML comparison report.",
+                          );
+                        })
+                        .finally(() => setDownloadingId(null));
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-3 py-1.5 text-xs font-medium text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    Download HTML Report
-                  </a>
+                    {downloadingId === activeResult.id ? "Downloading..." : "Download HTML Report"}
+                  </button>
                 </div>
 
                 {activeResult.compatibility_warnings.length > 0 && (
