@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "TachyonPulse"
-    app_version: str = "0.2.0"
+    app_version: str = "0.3.0"
     environment: Literal["development", "test", "production"] = "development"
     debug: bool = False
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"

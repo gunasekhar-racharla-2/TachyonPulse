@@ -21,8 +21,9 @@ The project focuses on identifying performance bottlenecks, monitoring resource 
 - **Hung process detection & automated diagnostic snapshots:** Implemented via `HungProcessMonitor` (`backend/app/profiler/watchdog.py`), SQLite `incidents` and persistent `watch_targets` tables (surviving backend restarts), cooldown-guarded deduplication, lifecycle tracking (`detected` -> `investigating` -> `recovered`), standalone JSON/HTML snapshot exports, WebSocket `active_incidents` alerts, and `IncidentMonitoringPanel` with discovered-PID quick-pick in the React dashboard.
 - **Historical Sessions & Diagnostic Snapshots Browser:** Implemented via `SessionsSnapshotsPage` (`frontend/src/pages/SessionsSnapshotsPage.tsx`), enabling session lifecycle management (`create`, `stop`, `list`, `session detail` metric timelines + aggregated `SessionMetricSummary` KPI cards), standalone JSON/HTML session exports (`GET /api/v1/sessions/{id}/export`), one-click **Compare Session** handoff to Differential Profiling, manual snapshot capture, structured `cProfile`/thread/async/capability inspection, and Raw JSON toggle.
 - **Customer Readiness & Developer Polish (Phase 8):** Added dismissible interactive `OnboardingBanner` explaining in-process vs. external PID profiling modes, Windows `.venv` `LAUNCHER` vs. `WORKER` `ppid` process hierarchy hints, external CPU `Warming up` baseline disclosure, enriched `AsyncBlockerEvent` coroutine names, root-cause attribution (`cpu_self_time`, `call_amplification`, `downstream_wait`) on differential findings, active-vs-idle thread stack sorting + **Copy Stack**, `?view=` URL reload synchronization, `scripts/start_dev.ps1` dev launcher, and reverse-proxy `wss://` deployment documentation.
-- **Performance audit, benchmarking & overhead optimization:** Implemented reproducible microbenchmarks, deterministic in-process ASGI benchmarks, multi-round live Uvicorn HTTP/WS/`cProfile` benchmarks, and a full bottleneck->fix->comparison demonstration (`backend/benchmarks/`), plus Vite bundle code-splitting reducing the initial app bundle from `682.55 kB` to `89.44 kB` (`21.54 kB` gzip) with zero chunk-size warnings. Full results are documented in [Performance Comparison Report](docs/PERFORMANCE_REPORT.md) and [Phase 8 Test Report](docs/PHASE8_TEST_REPORT.md).
-- **End-to-end validation & automated tests:** **46 backend tests** (`pytest` + `HTTPX` + live Uvicorn restart & E2E) and **15 frontend tests** (`Vitest` + React Testing Library) pass, `npm run build` (`tsc -b && vite build`) succeeds, Phase 8 live Playwright Chromium browser E2E (`0` console/HTTP errors) succeeds, alongside the Task 1–7 QA acceptance audit (**64 checks executed: 63 passed, 0 failed, 1 blocked**).
+- **Performance audit, benchmarking & overhead optimization:** Implemented reproducible microbenchmarks, deterministic in-process ASGI benchmarks, multi-round live Uvicorn HTTP/WS/`cProfile` benchmarks, and a full bottleneck->fix->comparison demonstration (`backend/benchmarks/`), plus Vite bundle code-splitting. Full results are documented in [Performance Comparison Report](docs/PERFORMANCE_REPORT.md), [Phase 8 Test Report](docs/PHASE8_TEST_REPORT.md), and [Phase 10 Performance Report](docs/PHASE10_PERFORMANCE_REPORT.md).
+- **Security hardening, authentication & multi-user readiness (Phase 10):** Implemented scrypt user accounts & roles (`viewer`, `operator`, `admin`), HMAC-SHA256 bearer tokens with expiry & revocation, SHA-256 hashed scoped API keys (`tpk_...`), `owner_id` tenant isolation (`404` on cross-user access) with `legacy_unowned` migration & audited admin claims, PID authorization/redaction, atomic active-session/snapshot quotas, mandatory REST auth across all operational endpoints, single-use 30-second WebSocket tickets (`POST /api/v1/auth/ws-ticket`), Origin validation, watchdog SSRF defenses (blocking internal/loopback/metadata hosts + pinned-IP HTTPS TLS SNI/SAN verification), SQLite rate limiting (`429`), pure-ASGI chunked request body caps (`413`), structured security audit logs, and React in-memory auth UI (`LoginView`, `AccessSecurityPage`, authenticated Blob downloads, and role-aware controls).
+- **End-to-end validation & automated tests:** **94 backend tests** (`pytest` + `HTTPX` + live Uvicorn security/E2E) and **20 frontend tests** (`Vitest` + React Testing Library) pass, `npx tsc --noEmit` and `npm run build` (`tsc -b && vite build`) succeed, and Phase 10 Day 6 headless Chrome Playwright E2E passes **10/10** customer workflows (`0` console/page errors, `0px` desktop/mobile overflow). Historical Task 1–7 QA audit (**64 checks executed: 63 passed, 0 failed, 1 blocked**) is preserved under `qa/`.
 
 ---
 
@@ -31,7 +32,9 @@ The project focuses on identifying performance bottlenecks, monitoring resource 
 - **External PID stack sampling requires a supported sampling mechanism:** Out-of-process stack frame collection requires Python 3.15 `profiling.sampling` or `py-spy`; without one, external PIDs support `psutil` metadata and resource streaming only, and stack-sample attachment returns `501 Not Implemented`.
 - **Python 3.15 Tachyon profiling API is unavailable in the current Python 3.14.2 environment:** Probed dynamically via `/api/v1/capabilities`.
 - **Function-level comparison requires `cProfile` snapshots:** Sessions containing only `resource`/`async` metrics (or manual snapshots without `cProfile`) honestly report partial/incompatible function comparison status while still comparing available session-level metrics (or falling back to thread-dump differential flamegraphs where available).
-- **Profiling overhead depends on sampling configuration:** Under multi-round live Uvicorn benchmarks (`1,000 ms` session sampling, `2,000 ms` WebSocket interval), TachyonPulse throughput stayed within single-machine scheduler noise (`-6.74%` attached, `-5.29%` with WebSocket; CV `1.61%`–`6.39%`) with modest CPU overhead (`31.52%` baseline -> `34.68%` attached / `33.63%` WS). However, under tight in-process ASGI load (`1,502.65 RPS`), aggressive `500 ms` SQLite session commits added `+36.19%` degradation and always-on `cProfile` added `+74.58%` degradation (`381.90 RPS`); therefore `< 2%` overhead cannot be claimed universally across high-frequency persistence or active `cProfile` modes. See [Performance Comparison Report](docs/PERFORMANCE_REPORT.md).
+- **Profiling overhead depends on sampling configuration:** Under Phase 10 solo live Uvicorn benchmarks (`250` reqs/round, `4` workers), lightweight authenticated `/api/v1/auth/me` vs `/health` (`-0.49%`) and session + WebSocket telemetry (`-1.02%`) fell within single-machine scheduler variance (`CV 7.14%`–`11.84%`), while active `1,000 ms` session monitoring showed `+14.93%` and active `1.5s` `cProfile` instrumentation caused **`+36.95%`** throughput degradation (p50 `7.37 ms` → `17.56 ms`). Universal `< 2%` profiling overhead is **not** claimed. See [Phase 10 Performance Report](docs/PHASE10_PERFORMANCE_REPORT.md).
+- **Memory-only browser sessions:** Access tokens live solely in JavaScript memory (never `localStorage`, `sessionStorage`, or URLs) and clear on full browser reload; no `HttpOnly` refresh-cookie endpoint currently exists.
+- **Remote cloud / public TLS deployment not verified:** Local loopback HTTPS/WSS guidance is documented, but public cloud reverse-proxy deployment has not been executed in this workspace.
 
 ---
 
@@ -43,7 +46,7 @@ The project focuses on identifying performance bottlenecks, monitoring resource 
 | **Backend API & Streaming** | FastAPI, Uvicorn, Pydantic v2, WebSockets | Implemented |
 | **Storage** | SQLite (WAL mode) | Implemented |
 | **Frontend** | React 18, TypeScript, Vite, Tailwind CSS, Recharts, D3, Lucide | Implemented |
-| **Testing** | `pytest`, `pytest-asyncio`, `HTTPX`, `Vitest`, `@testing-library/react` | Implemented (46 backend + 15 frontend passing) |
+| **Testing** | `pytest`, `pytest-asyncio`, `HTTPX`, `Vitest`, `@testing-library/react`, Playwright | Implemented (94 backend + 20 frontend passing) |
 
 ---
 
@@ -61,6 +64,18 @@ Tachyonpulse/
 │   ├── PERFORMANCE_REPORT.md
 │   ├── PHASE8_IMPLEMENTATION_REPORT.md
 │   ├── PHASE8_TEST_REPORT.md
+│   ├── PHASE10_QA_PLAN.md
+│   ├── PHASE10_FINAL_QA_REPORT.md
+│   ├── PHASE10_SECURITY_REPORT.md
+│   ├── PHASE10_PERFORMANCE_REPORT.md
+│   ├── PHASE10_DEFECT_REGISTER.md
+│   ├── PHASE10_CUSTOMER_ACCEPTANCE_REPORT.md
+│   ├── PHASE10_SUBMISSION_READINESS.md
+│   ├── PHASE10_SECURITY_ARCHITECTURE.md
+│   ├── PHASE10_ENDPOINT_SECURITY_MATRIX.md
+│   ├── PHASE10_WEBSOCKET_SECURITY.md
+│   ├── PHASE10_FRONTEND_AUTH_GUIDE.md
+│   ├── PHASE10_THREAT_MODEL.md
 │   ├── PRODUCT_AUDIT.md
 │   ├── PRODUCT_IMPROVEMENT_PLAN.md
 │   └── requirements.md
@@ -86,6 +101,7 @@ Tachyonpulse/
 │   │   │   ├── router.py
 │   │   │   └── routes/
 │   │   │       ├── __init__.py
+│   │   │       ├── auth.py
 │   │   │       ├── health.py
 │   │   │       ├── incidents.py
 │   │   │       ├── processes.py
@@ -93,14 +109,20 @@ Tachyonpulse/
 │   │   │       ├── sessions.py
 │   │   │       ├── comparisons.py
 │   │   │       └── ws.py
+│   │   ├── auth/
+│   │   │   ├── __init__.py
+│   │   │   ├── security.py
+│   │   │   └── service.py
 │   │   ├── core/
 │   │   │   ├── __init__.py
+│   │   │   ├── audit.py
 │   │   │   ├── capabilities.py
 │   │   │   ├── config.py
 │   │   │   ├── container.py
 │   │   │   ├── exceptions.py
 │   │   │   ├── lifespan.py
 │   │   │   ├── logging.py
+│   │   │   ├── rate_limit.py
 │   │   │   ├── session_manager.py
 │   │   │   └── ws_manager.py
 │   │   ├── models/
@@ -116,6 +138,7 @@ Tachyonpulse/
 │   │   │   ├── report_html.py
 │   │   │   ├── resource_monitor.py
 │   │   │   ├── simulator.py
+│   │   │   ├── ssrf.py
 │   │   │   ├── thread_profiler.py
 │   │   │   └── watchdog.py
 │   │   └── storage/
@@ -154,16 +177,20 @@ Tachyonpulse/
         ├── testSetup.ts
         ├── vite-env.d.ts
         ├── __tests__/
+        │   ├── AuthAndSecurity.test.tsx
         │   ├── Dashboard.test.tsx
         │   ├── DifferentialProfiling.test.tsx
         │   ├── IncidentMonitoring.test.tsx
         │   └── SessionsSnapshots.test.tsx
+        ├── auth/
+        │   └── AuthContext.tsx
         ├── components/
         │   ├── AsyncAlertsPanel.tsx
         │   ├── CapabilitiesNotice.tsx
         │   ├── DifferentialFlamegraph.tsx
         │   ├── FlamegraphPanel.tsx
         │   ├── IncidentMonitoringPanel.tsx
+        │   ├── LoginView.tsx
         │   ├── MetricCards.tsx
         │   ├── OnboardingBanner.tsx
         │   ├── ProcessSelectorPanel.tsx
@@ -173,14 +200,17 @@ Tachyonpulse/
         ├── hooks/
         │   └── useLiveTelemetry.ts
         ├── pages/
+        │   ├── AccessSecurityPage.tsx
         │   ├── DashboardPage.tsx
         │   ├── DifferentialProfilingPage.tsx
         │   └── SessionsSnapshotsPage.tsx
         ├── services/
-        │   └── apiClient.ts
+        │   ├── apiClient.ts
+        │   └── authTokenStore.ts
         ├── styles/
         │   └── index.css
         ├── types/
+        │   ├── auth.ts
         │   └── telemetry.ts
         └── utils/
             └── formatters.ts
@@ -231,7 +261,7 @@ Open the dashboard at `http://localhost:5173`.
 ### 3. Running Tests, Benchmarks & Production Build
 
 ```powershell
-# Backend tests (46 tests, including restart durability & live Uvicorn E2E)
+# Backend tests (94 tests, including Phase 10 security, SSRF, WS tickets, quotas & live Uvicorn E2E)
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 
@@ -241,9 +271,10 @@ cd backend
 .\.venv\Scripts\python.exe benchmarks\demo_bottleneck_workflow.py --requests 35
 .\.venv\Scripts\python.exe benchmarks\generate_report.py
 
-# Frontend tests & production build (15 tests + tsc/vite)
+# Frontend tests, type check & production build (20 tests + tsc/vite)
 cd frontend
-npm test
+npm test -- --run
+npx tsc --noEmit
 npm run build
 ```
 
@@ -313,10 +344,17 @@ TachyonPulse inspects its active ASGI worker (`sys._current_frames()`, asyncio e
 
 ## Implemented REST & WebSocket Endpoints
 
+All operational REST endpoints require valid `Authorization: Bearer <token>` or `X-API-Key: tpk_...` credentials. Only `GET /health`, `GET /api/v1/health`, `POST /api/v1/auth/bootstrap` (one-time), and `POST /api/v1/auth/login` are unauthenticated. `WS /api/v1/ws/metrics` requires an allowed `Origin` and a single-use ticket (`?ticket=ws1_...`).
+
 | Group | Method & Path | Purpose |
 | :--- | :--- | :--- |
-| **Live Streaming** | `WS /api/v1/ws/metrics` | Real-time telemetry stream (2s default; supports `set_pid`, `set_interval`, `ping`) |
-| **Health & Capabilities** | `GET /health`, `GET /api/v1/health` | Service health, SQLite WAL status, and async profiler status |
+| **Live Streaming** | `WS /api/v1/ws/metrics` | Real-time telemetry stream (2s default; single-use ticket required; supports `set_pid`, `set_interval`, `ping`) |
+| **Auth, Keys & Admin** | `POST /api/v1/auth/bootstrap`, `POST /api/v1/auth/login`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/me` | One-time admin bootstrap, sign-in, token revocation, and current principal |
+| | `POST /api/v1/auth/ws-ticket` | Issue short-lived (30s) single-use WebSocket ticket |
+| | `POST/GET /api/v1/auth/api-keys`, `DELETE /api/v1/auth/api-keys/{key_id}` | Scoped `tpk_...` API key lifecycle (one-time secret, SHA-256 hash storage) |
+| | `GET/POST /api/v1/auth/users`, `PATCH /api/v1/auth/users/{user_id}` | Admin-only user account provisioning and status management |
+| | `GET /api/v1/auth/legacy/summary`, `POST /api/v1/auth/legacy/claim` | Admin-only `legacy_unowned` summary and audited ownership claim |
+| **Health & Capabilities** | `GET /health`, `GET /api/v1/health` | Public service health, SQLite WAL status, and async profiler status |
 | | `GET /api/v1/capabilities` | Runtime Python, OS, `psutil`, and stack-sampling capabilities |
 | **Process Discovery** | `GET /api/v1/processes` | Discover running Python processes |
 | | `GET /api/v1/processes/{pid}` | Validate PID and return process metadata & sampling support |
@@ -355,14 +393,23 @@ TachyonPulse inspects its active ASGI worker (`sys._current_frames()`, asyncio e
 
 An isolated automated product QA and acceptance audit covering browser UI responsiveness (desktop, tablet, mobile), customer input validation, WebSocket streaming, profiling diagnostics, differential regression detection, hung-process watchdog recovery, security/XSS hygiene, performance benchmarks, clean setup, and an end-to-end bottleneck demonstration has been completed under [`qa/`](qa/README.md):
 
-- **Acceptance Suite Results:** **64 checks executed — 63 passed, 0 failed, 1 blocked** (remote cloud/TLS deployment is blocked because staging host/cloud credentials are unavailable in this local workspace; local Vite production preview with WebSocket streaming passed).
-- **Automated Regression & Build Verification:** **46 backend tests** (`pytest` + `HTTPX` + live Uvicorn E2E) pass, **15 frontend tests** (`Vitest` + React Testing Library) pass, and the production build (`tsc -b && vite build`) succeeds.
-- **Overhead Assessment:** Steady-state live monitoring (`1,000 ms` session / `2,000 ms` WebSocket cadence) runs within single-machine scheduler variance, whereas continuous `cProfile` and high-frequency SQLite persistence exceed 2% throughput degradation; universal sub-2% overhead is not claimed across all modes.
-- **QA Reports & Catalogs:**
+- **Historical Task 1–7 Acceptance Suite Results:** **64 checks executed — 63 passed, 0 failed, 1 blocked** (remote cloud/TLS deployment blocked because no staging host/cloud credentials exist in this local workspace).
+- **Phase 10 Automated Regression & Build Verification:** **94 backend tests** (`pytest` + `HTTPX` + live Uvicorn E2E, `1` warning) pass, **20 frontend tests** (`Vitest` + React Testing Library across 5 files) pass, `npx tsc --noEmit` exits `0`, and `npm run build` (`tsc -b && vite build`) succeeds.
+- **Phase 10 Customer Acceptance E2E:** **10/10** workflows passed in headless Chrome Playwright against live Uvicorn + Vite (`0` console errors, `0` page errors, `0px` horizontal overflow at `1440×900` and `390×844`).
+- **Overhead Assessment:** Steady-state live monitoring and HMAC bearer auth often fall within single-machine scheduler variance, whereas active `cProfile` (`+36.95%` in Phase 10 solo live run) and high-frequency SQLite persistence exceed 2% throughput degradation; universal sub-2% overhead is **not** claimed.
+- **Historical QA Reports & Catalogs (Task 1–7):**
   - [Final QA & Product Acceptance Report](qa/FINAL_QA_REPORT.md) — Executive summary, section totals, database/API evidence, and verdict.
   - [Defect Register](qa/DEFECT_REGISTER.md) — Documented defects (`DEF-01`–`DEF-03`) with preserved pre-fix evidence, safe fixes, and post-fix verification.
   - [Product Input / Output Catalog](qa/PRODUCT_INPUT_OUTPUT_CATALOG.md) — Complete customer input validation matrix and verified API/UI responses.
   - [Performance Validation Report](qa/PERFORMANCE_VALIDATION_REPORT.md) — Multi-round throughput, latency percentile (`avg`, `p50`, `p95`, `p99`), CPU/memory, and stability measurements.
+- **Phase 10 Day 6 QA, Security & Readiness Reports:**
+  - [Phase 10 QA Plan](docs/PHASE10_QA_PLAN.md) — Scope, environment versions, stage plan, and safety rules.
+  - [Phase 10 Final QA Report](docs/PHASE10_FINAL_QA_REPORT.md) — Full regression, route audit, security, reliability, performance, and E2E summary.
+  - [Phase 10 Security Report](docs/PHASE10_SECURITY_REPORT.md) — Auth, RBAC, IDOR, API key, WebSocket ticket, SSRF, `413`, and `429` acceptance matrix.
+  - [Phase 10 Performance Report](docs/PHASE10_PERFORMANCE_REPORT.md) — Solo live Uvicorn multi-round benchmarks, overhead attribution, and `< 2%` assessment.
+  - [Phase 10 Defect Register](docs/PHASE10_DEFECT_REGISTER.md) — Minor observations, resolutions, and documented limitations.
+  - [Phase 10 Customer Acceptance Report](docs/PHASE10_CUSTOMER_ACCEPTANCE_REPORT.md) — 10-workflow headless Chrome results and evidence paths.
+  - [Phase 10 Submission Readiness](docs/PHASE10_SUBMISSION_READINESS.md) — Readiness checklist and overall verdict (**READY WITH LIMITATIONS**).
 
 ---
 
@@ -376,4 +423,9 @@ An isolated automated product QA and acceptance audit covering browser UI respon
 - [Phase 8 Improvement Plan](docs/PRODUCT_IMPROVEMENT_PLAN.md) — Prioritized P0–P3 roadmap and technical designs.
 - [Phase 8 Implementation Report](docs/PHASE8_IMPLEMENTATION_REPORT.md) — Detailed Phase 8 implementation summary, defects resolved, changed files, and before/after UI evidence.
 - [Phase 8 Test & Verification Report](docs/PHASE8_TEST_REPORT.md) — Post-edit unit/integration tests, real restart persistence, browser E2E, and benchmark results.
+- [Phase 10 Security Architecture](docs/PHASE10_SECURITY_ARCHITECTURE.md) — Authentication, tenant isolation, API key, and hardening design.
+- [Phase 10 Endpoint Security Matrix](docs/PHASE10_ENDPOINT_SECURITY_MATRIX.md) — Complete 46 REST + 1 WebSocket route security matrix.
+- [Phase 10 WebSocket Security](docs/PHASE10_WEBSOCKET_SECURITY.md) — Single-use ticket handshake, Origin validation, and control authorization.
+- [Phase 10 Frontend Auth Guide](docs/PHASE10_FRONTEND_AUTH_GUIDE.md) — In-memory session lifecycle, Blob downloads, and RBAC UI behavior.
+- [Phase 10 Threat Model](docs/PHASE10_THREAT_MODEL.md) — Threat analysis and mitigations.
 - [Backend Setup & Capabilities](backend/README.md) — Environment compatibility matrix and local backend commands.
