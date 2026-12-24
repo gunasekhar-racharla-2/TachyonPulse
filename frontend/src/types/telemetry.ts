@@ -30,8 +30,12 @@ export interface CapabilitiesResponse {
   sys_current_frames_available: boolean;
   sys_remote_exec_available: boolean;
   tachyon_sampling_available: boolean;
+  tachyon_sampling_implemented?: boolean | null;
   py_spy_available: boolean;
   py_spy_path: string | null;
+  py_spy_version?: string | null;
+  is_elevated?: boolean | null;
+  in_process_stack_mechanisms?: string[] | null;
   external_stack_mechanisms: string[];
   limitations: string[];
 }

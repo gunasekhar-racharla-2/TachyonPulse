@@ -340,19 +340,34 @@ class ExternalPidProfiler:
         if not is_python:
             return False, None, "Target PID does not appear to be a Python process."
 
-        if caps.tachyon_sampling_available:
+        if caps.tachyon_sampling_available and caps.tachyon_sampling_implemented:
             return True, "tachyon_profiling_sampling", "Python 3.15 Tachyon out-of-process sampler available."
         if caps.py_spy_available:
-            return True, "py_spy", f"External sampling via py-spy ({caps.py_spy_path})."
+            safe_path = redact_sensitive_paths(caps.py_spy_path or "py-spy")
+            elev_note = (
+                " (backend is not elevated; Windows may require Administrator privileges)"
+                if caps.platform_system == "Windows" and not caps.is_elevated
+                else ""
+            )
+            return True, "py_spy", f"External sampling via py-spy ({safe_path}){elev_note}."
 
-        return (
-            False,
-            None,
-            (
+        if caps.tachyon_sampling_available and not caps.tachyon_sampling_implemented:
+            reason = (
+                f"Python {caps.python_version} provides profiling.sampling, but the TachyonPulse "
+                "runtime adapter is not yet implemented and py-spy is not installed on PATH."
+            )
+        elif caps.platform_system == "Windows":
+            reason = (
+                f"External stack attachment is unsupported on Python {caps.python_version} "
+                "(Windows) without py-spy (>=0.4.2) installed on PATH or an implemented "
+                "Python 3.15 profiling.sampling adapter. Run elevated if Windows denies access."
+            )
+        else:
+            reason = (
                 f"External stack attachment is unsupported on Python {caps.python_version} "
                 f"({caps.platform_system}) without Python 3.15 profiling.sampling or py-spy installed."
-            ),
-        )
+            )
+        return False, None, reason
 
     def list_python_processes(
         self,
@@ -613,7 +628,23 @@ class ExternalPidProfiler:
         )
 
     @staticmethod
+    async def _terminate_subprocess(proc: asyncio.subprocess.Process, *, timeout: float = 2.0) -> None:
+        """Best-effort terminate and bounded reap of an external profiler subprocess."""
+        try:
+            proc.kill()
+        except OSError:
+            pass
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
+        except (TimeoutError, OSError):
+            pass
+
+    @staticmethod
     async def _sample_with_py_spy(*, pid: int, max_frames: int) -> StackSampleSnapshot:
+        max_threads = 256
+        max_filename_len = 512
+        max_symbol_len = 256
+
         py_spy = shutil.which("py-spy")
         if not py_spy:
             raise UnsupportedAttachmentError(
@@ -621,24 +652,50 @@ class ExternalPidProfiler:
                 details={"pid": pid},
             )
         t0 = time.perf_counter()
-        proc = await asyncio.create_subprocess_exec(
-            py_spy,
-            "dump",
-            "--pid",
-            str(pid),
-            "--json",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                py_spy,
+                "dump",
+                "--pid",
+                str(pid),
+                "--json",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+        except (FileNotFoundError, OSError) as exc:
+            safe_exc = redact_sensitive_paths(str(exc))
+            raise UnsupportedAttachmentError(
+                f"Failed to launch py-spy for PID {pid}: {safe_exc}",
+                details={"pid": pid},
+            ) from exc
+
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+        except asyncio.CancelledError:
+            await ExternalPidProfiler._terminate_subprocess(proc, timeout=2.0)
+            raise
+        except TimeoutError as exc:
+            await ExternalPidProfiler._terminate_subprocess(proc, timeout=2.0)
+            raise UnsupportedAttachmentError(
+                f"py-spy timed out after 5.0s while sampling PID {pid}.",
+                details={"pid": pid, "timeout_seconds": 5.0},
+            ) from exc
+
         if proc.returncode != 0:
-            err_msg = stderr.decode("utf-8", errors="replace").strip()
-            if "permission" in err_msg.lower() or "access is denied" in err_msg.lower():
+            raw_err = stderr.decode("utf-8", errors="replace").strip()
+            err_msg = redact_sensitive_paths(raw_err)
+            lowered_err = raw_err.lower()
+            if "permission" in lowered_err or "access is denied" in lowered_err:
+                hint = (
+                    " Run TachyonPulse as Administrator to attach on Windows."
+                    if sys.platform == "win32"
+                    else " Ensure matching user privileges or ptrace permissions."
+                )
                 raise ProcessAccessDeniedError(
-                    f"py-spy permission error attaching to PID {pid}: {err_msg}",
+                    f"py-spy permission error attaching to PID {pid}: {err_msg}.{hint}",
                     details={"pid": pid},
                 )
-            if "no such process" in err_msg.lower() or not psutil.pid_exists(pid):
+            if "no such process" in lowered_err or not psutil.pid_exists(pid):
                 raise ProcessNotFoundError(
                     f"Target PID {pid} exited during py-spy attachment.",
                     details={"pid": pid},
@@ -648,22 +705,85 @@ class ExternalPidProfiler:
                 details={"pid": pid, "returncode": proc.returncode},
             )
 
-        parsed = json.loads(stdout.decode("utf-8"))
+        try:
+            parsed = json.loads(stdout.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError as exc:
+            raise UnsupportedAttachmentError(
+                f"py-spy returned malformed JSON output for PID {pid}.",
+                details={"pid": pid},
+            ) from exc
+
+        if not isinstance(parsed, list):
+            raise UnsupportedAttachmentError(
+                f"py-spy returned unexpected output schema for PID {pid} (expected JSON array).",
+                details={"pid": pid, "actual_type": type(parsed).__name__},
+            )
+
         thread_samples: list[ThreadStackSample] = []
-        for entry in parsed:
-            frames = [
-                StackFrame(
-                    filename=f.get("filename", "<unknown>"),
-                    lineno=int(f.get("line", 0)),
-                    function=f.get("name", "<unknown>"),
-                    code_line=None,
+        for entry in parsed[:max_threads]:
+            if not isinstance(entry, dict):
+                raise UnsupportedAttachmentError(
+                    f"py-spy returned invalid thread entry for PID {pid} (expected JSON object).",
+                    details={"pid": pid},
                 )
-                for f in (entry.get("frames") or [])[:max_frames]
-            ]
+            raw_frames = entry.get("frames")
+            if raw_frames is None:
+                frame_list: list[object] = []
+            elif isinstance(raw_frames, list):
+                frame_list = raw_frames
+            else:
+                raise UnsupportedAttachmentError(
+                    f"py-spy returned invalid frames schema for PID {pid} (expected JSON array).",
+                    details={"pid": pid},
+                )
+            frames: list[StackFrame] = []
+            for f in frame_list[:max_frames]:
+                if not isinstance(f, dict):
+                    raise UnsupportedAttachmentError(
+                        f"py-spy returned invalid stack frame entry for PID {pid} (expected JSON object).",
+                        details={"pid": pid},
+                    )
+                raw_line = f.get("line", 0)
+                if isinstance(raw_line, bool):
+                    raise UnsupportedAttachmentError(
+                        f"py-spy returned boolean line number for PID {pid}.",
+                        details={"pid": pid},
+                    )
+                try:
+                    lineno = int(raw_line) if raw_line is not None else 0
+                except (TypeError, ValueError) as exc:
+                    raise UnsupportedAttachmentError(
+                        f"py-spy returned invalid line number for PID {pid}.",
+                        details={"pid": pid},
+                    ) from exc
+                raw_filename = f.get("filename")
+                raw_func = f.get("name")
+                frames.append(
+                    StackFrame(
+                        filename=redact_sensitive_paths(str(raw_filename or "<unknown>"))[:max_filename_len],
+                        lineno=max(0, lineno),
+                        function=str(raw_func or "<unknown>")[:max_symbol_len],
+                        code_line=None,
+                    )
+                )
+            raw_tid = entry.get("thread_id", 0)
+            if isinstance(raw_tid, bool):
+                raise UnsupportedAttachmentError(
+                    f"py-spy returned boolean thread_id for PID {pid}.",
+                    details={"pid": pid},
+                )
+            try:
+                thread_id = int(raw_tid) if raw_tid is not None else 0
+            except (TypeError, ValueError) as exc:
+                raise UnsupportedAttachmentError(
+                    f"py-spy returned invalid thread_id for PID {pid}.",
+                    details={"pid": pid},
+                ) from exc
+            raw_tname = entry.get("thread_name")
             thread_samples.append(
                 ThreadStackSample(
-                    thread_id=int(entry.get("thread_id", 0)),
-                    thread_name=entry.get("thread_name"),
+                    thread_id=thread_id,
+                    thread_name=str(raw_tname)[:max_symbol_len] if raw_tname is not None else None,
                     frames=frames,
                 )
             )

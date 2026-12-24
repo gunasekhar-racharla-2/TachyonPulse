@@ -38,18 +38,34 @@ export function CapabilitiesNotice({ capabilities }: CapabilitiesNoticeProps) {
           <span className="text-slate-400">Tachyon 3.15 API</span>
           <span
             className={
-              capabilities.tachyon_sampling_available ? "text-emerald-300" : "text-amber-300"
+              capabilities.tachyon_sampling_available && capabilities.tachyon_sampling_implemented
+                ? "text-emerald-300"
+                : "text-amber-300"
             }
           >
-            {capabilities.tachyon_sampling_available ? "available" : "unavailable"}
+            {capabilities.tachyon_sampling_available
+              ? capabilities.tachyon_sampling_implemented
+                ? "available"
+                : "detected (adapter pending)"
+              : "unavailable"}
           </span>
         </div>
         <div className="flex justify-between gap-2">
           <span className="text-slate-400">py-spy</span>
           <span className={capabilities.py_spy_available ? "text-emerald-300" : "text-amber-300"}>
-            {capabilities.py_spy_available ? "available" : "not installed"}
+            {capabilities.py_spy_available
+              ? capabilities.py_spy_version || "available"
+              : "not installed"}
           </span>
         </div>
+        {typeof capabilities.is_elevated === "boolean" && (
+          <div className="flex justify-between gap-2">
+            <span className="text-slate-400">Privilege</span>
+            <span className={capabilities.is_elevated ? "text-emerald-300" : "text-slate-300"}>
+              {capabilities.is_elevated ? "elevated (admin/root)" : "standard user"}
+            </span>
+          </div>
+        )}
       </div>
 
       {capabilities.limitations && capabilities.limitations.length > 0 && (

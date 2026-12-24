@@ -32,5 +32,8 @@ async def test_capabilities_endpoint(async_client: httpx.AsyncClient) -> None:
     assert data["pid"] == os.getpid()
     assert data["psutil_available"] is True
     assert data["sys_current_frames_available"] is True
+    assert data["tachyon_sampling_implemented"] is False
+    assert isinstance(data["is_elevated"], bool)
+    assert "self_current_frames" in data["in_process_stack_mechanisms"]
     assert "self_current_frames" in data["external_stack_mechanisms"]
     assert isinstance(data["limitations"], list)

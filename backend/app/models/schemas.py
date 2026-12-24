@@ -60,8 +60,12 @@ class CapabilitiesResponse(BaseModel):
     sys_current_frames_available: bool
     sys_remote_exec_available: bool
     tachyon_sampling_available: bool
+    tachyon_sampling_implemented: bool = False
     py_spy_available: bool
     py_spy_path: str | None = None
+    py_spy_version: str | None = None
+    is_elevated: bool = False
+    in_process_stack_mechanisms: list[str] = Field(default_factory=list)
     external_stack_mechanisms: list[str]
     limitations: list[str]
 

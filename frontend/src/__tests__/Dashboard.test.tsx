@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AsyncAlertsPanel } from "../components/AsyncAlertsPanel";
+import { CapabilitiesNotice } from "../components/CapabilitiesNotice";
 import { FlamegraphPanel } from "../components/FlamegraphPanel";
 import { MetricCards } from "../components/MetricCards";
 import { OnboardingBanner } from "../components/OnboardingBanner";
@@ -628,5 +629,95 @@ describe("TachyonPulse Dashboard & Components", () => {
     fireEvent.click(screen.getByRole("button", { name: /Live Monitoring/i }));
     expect(window.location.search).toContain("view=live");
     window.history.replaceState(null, "", "/");
+  });
+
+  it("renders privilege level, py-spy version, and pending Python 3.15 adapter status in CapabilitiesNotice", () => {
+    render(
+      <CapabilitiesNotice
+        capabilities={{
+          python_version: "3.15.0",
+          python_implementation: "CPython",
+          platform_system: "Windows",
+          platform_release: "11",
+          architecture: "AMD64",
+          pid: 1001,
+          sqlite_version: "3.50.4",
+          psutil_available: true,
+          sys_monitoring_available: true,
+          sys_current_frames_available: true,
+          sys_remote_exec_available: true,
+          tachyon_sampling_available: true,
+          tachyon_sampling_implemented: false,
+          py_spy_available: true,
+          py_spy_path: "C:/tools/py-spy.exe",
+          py_spy_version: "py-spy 0.4.2",
+          is_elevated: false,
+          external_stack_mechanisms: ["self_current_frames", "py_spy"],
+          limitations: ["Python 3.15 adapter pending."],
+        }}
+      />,
+    );
+
+    expect(screen.getByText("detected (adapter pending)")).toBeInTheDocument();
+    expect(screen.getByText("py-spy 0.4.2")).toBeInTheDocument();
+    expect(screen.getByText("standard user")).toBeInTheDocument();
+  });
+
+  it("hides Privilege row and degrades safely when optional capability fields are omitted or null", () => {
+    const { rerender } = render(
+      <CapabilitiesNotice
+        capabilities={{
+          python_version: "3.14.2",
+          python_implementation: "CPython",
+          platform_system: "Windows",
+          platform_release: "11",
+          architecture: "AMD64",
+          pid: 1001,
+          sqlite_version: "3.50.4",
+          psutil_available: true,
+          sys_monitoring_available: true,
+          sys_current_frames_available: true,
+          sys_remote_exec_available: true,
+          tachyon_sampling_available: false,
+          py_spy_available: true,
+          py_spy_path: null,
+          external_stack_mechanisms: ["self_current_frames"],
+          limitations: [],
+        }}
+      />,
+    );
+
+    expect(screen.queryByText("Privilege")).not.toBeInTheDocument();
+    expect(screen.getByText("py-spy").parentElement).toHaveTextContent("available");
+    expect(screen.getAllByText("available", { selector: "span.text-emerald-300" })).toHaveLength(2);
+
+    rerender(
+      <CapabilitiesNotice
+        capabilities={{
+          python_version: "3.14.2",
+          python_implementation: "CPython",
+          platform_system: "Windows",
+          platform_release: "11",
+          architecture: "AMD64",
+          pid: 1001,
+          sqlite_version: "3.50.4",
+          psutil_available: true,
+          sys_monitoring_available: true,
+          sys_current_frames_available: true,
+          sys_remote_exec_available: true,
+          tachyon_sampling_available: true,
+          tachyon_sampling_implemented: null,
+          py_spy_available: true,
+          py_spy_path: null,
+          py_spy_version: null,
+          is_elevated: null,
+          external_stack_mechanisms: ["self_current_frames"],
+          limitations: [],
+        }}
+      />,
+    );
+
+    expect(screen.queryByText("Privilege")).not.toBeInTheDocument();
+    expect(screen.getByText("detected (adapter pending)")).toBeInTheDocument();
   });
 });
